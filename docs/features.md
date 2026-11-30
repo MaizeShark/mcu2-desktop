@@ -343,8 +343,25 @@ by AudioWeaver; on the Model S/X also Chromium web media, Browser and games thro
   channels, AudioWeaver (the car's DSP software) mixes them, audiod plays the result on the
   loopback card as the 8 channels of the car's amplifier. On the host, `arecord | sox | pw-play`
   records the other end, mixes the 8 channels to stereo (`AUDIO_REMIX`) and plays it.
+- Model 3 tuning (`AUDIO_TUNING`, `--audio-tuning`, `./tesla audio-tuning T` while it runs):
+  AudioWeaver tunes the 8 channels for the car's speakers: speaker EQ and crossovers,
+  compressors, a cabin EQ, and delays that time-align the speakers (tweeters 1.4 ms ... rear
+  doors 4.1 ms). Added up to stereo, the delays cancel each other: hollow, phasey mids
+  (notches down to −20 dB). `tools/awe-tune.py` sets those stages over AudioWeaver's
+  command port while it runs, and again after AudioWeaver restarts (`awe-tune.log`):
+
+  | Tuning | What | Response (pink noise, measured) |
+  |---|---|---|
+  | `flat` (default) | delays 0; speaker EQ, compressors, cabin EQ off | within ±2.5 dB, 30 Hz–16 kHz |
+  | `cabin` | the car's speaker and cabin EQ, delays 0 | +6 dB at 80 Hz, +8 dB at 12 kHz, no notches |
+  | `car` | the firmware as on the car | +12 dB at 80 Hz, +10 dB at 12 kHz, notches to −20 dB |
+
+  In every tuning: Tesla's stereo upmix, the limiters, the UI's equalizer, the loudness
+  compensation (more bass and treble at low volume), the speed-dependent EQ (louder and more
+  bass as the car drives faster), the chimes.
 - Logs: `audio.log` (the host side: clipping, restarts), `audiod.log`, `audioweaver.log`,
-  `qtcar-audiod.log`. `./tesla logs` counts pump errors and clipped samples.
+  `qtcar-audiod.log`, `awe-tune.log`. `./tesla logs` counts pump errors and clipped samples and
+  shows the tuning.
 - Kernels with a coarse timer tick (Debian: 250 Hz; Ubuntu uses 1000 Hz) made the loopback card
   run in 4 ms jumps and the audio stutter badly. Then `./tesla start` clocks the `model3` card
   from a dummy sound card on a high-resolution timer (`snd-dummy` "hrclock", snd-aloop's

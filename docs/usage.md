@@ -11,6 +11,7 @@
 | `./tesla logs [RUN]` | summary of a run (default: the last one); `--list` lists the runs | no |
 | `./tesla config` | the settings a start would use and where each comes from | no |
 | `./tesla services` | the firmware services that can be added with `--services` | no |
+| `./tesla audio-tuning [T]` | Model 3 with `--audio`: switch the sound tuning while it runs (`flat`, `cabin`, `car`; see [features.md](features.md#sound)) | no |
 | `./tesla build-image` | updates the image (kit + maps); `--check`, `--fresh`, `--maps REGION`, `--sandbox` | yes |
 | `./tesla build-stick` | a disk image for a bootable USB stick that starts QtCar ([stick/README.md](../stick/README.md)) | no (podman) |
 | `./tesla help` | the list of commands | no |
@@ -106,6 +107,7 @@ file: one per image/firmware, with `IMAGE`, `DUMP` and `SANDBOX_ROOT`.
 | | `TIMEZONE=auto` | the car's clock: a time zone such as `Europe/Berlin`; auto = this PC's (the car looks it up online, which can't work here) |
 | `--audio` / `--no-audio` | `AUDIO=0` | sound |
 | | `AUDIO_REMIX=...` | which amplifier channels go left/right (`sox remix` syntax; Model S/X: 16 channels, amp M then amp S) |
+| `--audio-tuning T` | `AUDIO_TUNING=flat` | Model 3: `flat` (the source's sound), `cabin` (the car's speaker EQ), `car` (also the car's speaker delays: hollow on PC speakers); see [features.md](features.md#sound) |
 | `--bluetooth` / `--no-bluetooth` | `BLUETOOTH=0`, `BT_ADAPTER=hci0` | the car's Bluetooth on this PC's adapter (BlueZ is stopped while it runs); `BLUETOOTH=auto`: on when the adapter exists |
 | `--wifi` / `--no-wifi` | `WIFI=0`, `WIFI_ADAPTER=auto` | the car's Wi-Fi (wpa_supplicant, connman, QtCarConnMan) on this PC's adapter: QtCar's Wi-Fi settings connect the PC; NetworkManager lets go of the adapter while it runs; `auto`: when there's an adapter (the stick) |
 | `--dns "SERVERS"` / `--dns host` | `DNS=host` | the chroot's DNS servers: `host` = this PC's, followed when it changes networks; or addresses like `"1.1.1.1 9.9.9.9"`; see [features.md](features.md#dns) |

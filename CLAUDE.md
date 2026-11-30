@@ -39,6 +39,10 @@ detection), the PC's mic into AudioWeaver's A2B mic inputs. Calls (HFP audio) su
 Session 19 (2026-11-06): BeamNG.drive drives the UI (`--beamng`, `BEAMNG_BIND`, `./tesla beamng-mod`), also
 with the game on another PC: `beamng/` (a protocol mod, the bridge to tesla-can.py's control port). Tested with
 `beamng/fake-game.py` in the sandbox, on the Model 3 in the user's game, and over Wi-Fi with fake-game.py on a phone (S/X and the game itself on a second PC not yet); never start the game yourself, only the user does.
+Session 20 (2026-11-30): the Model 3's sound on PC speakers: AudioWeaver's speaker delays and EQ, added up to
+stereo, caused comb filtering; `AUDIO_TUNING=flat|cabin|car` (`tools/awe-tune.py` over AudioWeaver's text command
+port 15001, `./tesla audio-tuning`), measured in the sandbox (ALSA file sink on a FIFO). The kit's `bind_loopback.so`
+keeps AudioWeaver's ports (were 0.0.0.0) on loopback. Tested in the real chroot (`notes/session20-*.md`).
 
 Naming: the unit is the Model 3's **MCU2** (Intel Atom, Tesla's "ICE"), not the MCU3 (AMD).
 Until 2026-09-25 the project called it MCU3 (repo mcu3-desktop, `mcu3-*` folders); the session
@@ -74,6 +78,7 @@ kit stamp `/etc/mcu3-patchkit`, the kit's old asound.conf marker.
   Model S/X helpers: `media-touch.py`, `browser-touch.py`, `theater-control.py` (touches and
   Theater for the offscreen Chromium windows), `host-connectivity.py` (internet status, audio
   ready, copied values, `--cellular`: the modem as the car's LTE), `host-dns.py` (`DNS=host`).
+  Model 3: `awe-tune.py` (`AUDIO_TUNING`: AudioWeaver's stages over its command port 15001).
   Also `syslog-sink.py` (the chroot's syslog),
   `cow-apply.py` (`IMAGE_RAM`'s write-back).
 - `voice/`: `build-whisper.sh` (whisper.cpp + model into `voice/work/`, untracked), `voice-server.py`

@@ -19,7 +19,7 @@ LOGS = os.path.join(os.path.dirname(HERE), "logs")
 HELPER_LOGS = {"qtcar", "can", "gps", "audio", "audio-browser", "camera", "x11vnc", "xvfb",
                "x11vnc-cluster", "xvfb-cluster", "events", "can-db", "audio-clock",
                "bt-bridge", "browser-touch", "media-touch", "theater-touch", "theater-control",
-               "host-connectivity", "beamng",
+               "host-connectivity", "beamng", "awe-tune",
                "game-windows", "cluster", "speech-state", "syslog"}
 # service restart lines of the loops in ./tesla start (and start_all.sh before it)
 EXIT_RE = re.compile(r"^(?:tesla|start_all): (\S+) exited \((\d+)\).*?(?:\[t=(\d+)\])?$")
@@ -309,6 +309,17 @@ class Summary:
         if n:
             notes.append(f"host pipeline restarted {n}x (arecord | sox | pw-play)")
             level = "warn"
+        # Model 3: the AudioWeaver tuning tools/awe-tune.py set (AUDIO_TUNING, ./tesla audio-tuning)
+        tune = read(os.path.join(self.run, "awe-tune.log"))
+        applied = re.findall(r"(?:applied|switched to) (\w+)", tune)
+        if applied:
+            notes.append(f"tuning {applied[-1]}")
+        elif tune.strip():
+            notes.append("tuning not applied (awe-tune.log)")
+            level = "warn" if level == "ok" else level
+        if "layout is different" in tune:
+            notes.append("awe-tune: unknown AudioWeaver layout")
+            level = "warn" if level == "ok" else level
         self.add("Audio", "; ".join(notes) or "no problems", level)
 
     def gps(self):

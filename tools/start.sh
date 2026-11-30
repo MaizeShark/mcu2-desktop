@@ -19,6 +19,7 @@ Features (defaults from tesla.conf):
   --gps "OPTIONS"        tesla-gps.py options: "--pos LAT,LON --to LAT,LON [--speedup 2]" drives a
                          route, "--uart /dev/ttyACM0 [--baud 9600]" passes a real receiver through
   --audio                sound: Model 3 amplifier or Model S/X web media/Browser -> PC speakers
+  --audio-tuning T       $(usage_wrap "Model 3: flat (default: the sound as the source has it), cabin (the car's EQ) or car (also the car's speaker delays: hollow on PC speakers); ./tesla audio-tuning switches it while running")
   --wifi                 the car's Wi-Fi (wpa_supplicant, connman, QtCarConnMan) on this PC's adapter:
                          QtCar's Wi-Fi settings connect the PC (NetworkManager lets go of it)
   --cellular             $(usage_wrap "this PC's modem (ModemManager; NetworkManager connects it) as the car's LTE: while the PC is online over it, QtCar shows the cell icon, network type, bars and operator (auto: when there is a modem)")
@@ -96,6 +97,7 @@ parse_start_opts() {
             --gps) set_opt GPS "$2"; shift ;;
             --no-gps) set_opt GPS "" ;;
             --audio) set_opt AUDIO 1 ;;
+            --audio-tuning) set_opt AUDIO_TUNING "$2"; shift ;;
             --bluetooth) set_opt BLUETOOTH 1 ;;
             --no-bluetooth) set_opt BLUETOOTH 0 ;;
             --wifi) set_opt WIFI 1 ;;
@@ -165,6 +167,10 @@ parse_start_opts() {
     case "$ROTATE" in
         0) ROTATE=normal ;; 90) ROTATE=right ;; 180) ROTATE=inverted ;;
         270|-90) ROTATE=left ;;
+    esac
+    case "$AUDIO_TUNING" in
+        flat|cabin|car) ;;
+        *) die "AUDIO_TUNING / --audio-tuning: flat, cabin or car, not \"$AUDIO_TUNING\"" ;;
     esac
     # the image's firmware (its kit profile): QtCar's screen size, the cluster (Model S/X)
     PROFILE=$(image_profile)
@@ -296,7 +302,9 @@ print_summary() {
     else off="$off vehicle"; fi
     if [ "$BEAMNG" = 1 ]; then f="$f, BeamNG.drive (world origin at $GPS)"
     elif [ -n "$GPS" ]; then f="$f, GPS $GPS"; else off="$off gps"; fi
-    if [ "$AUDIO" = 1 ]; then f="$f, audio"; else off="$off audio"; fi
+    if [ "$AUDIO" = 1 ]; then
+        f="$f, audio"; [ "$PROFILE" != 2026.8.3-models ] && f="$f ($AUDIO_TUNING tuning)"
+    else off="$off audio"; fi
     if [ "$BLUETOOTH" = 1 ]; then f="$f, bluetooth ($BT_ADAPTER)"; else off="$off bluetooth"; fi
     if [ "$WIFI" = 1 ]; then f="$f, wifi"; else off="$off wifi"; fi
     if [ "$CELLULAR" = 1 ]; then f="$f, cellular"; else off="$off cellular"; fi
@@ -802,6 +810,13 @@ start_helpers() {
                 sleep 5
               done ) </dev/null >/dev/null 2>&1 &
             add_pid $! speech-state
+            # AudioWeaver tunes the amplifier channels for the car's speakers (time alignment,
+            # speaker EQ): added up to stereo here that sounds hollow (comb filtering). The
+            # tuning is set over its command port while it runs (AUDIO_TUNING, ./tesla audio-tuning).
+            echo "$AUDIO_TUNING" >"$LOG_DIR/audio-tuning"
+            python3 tools/awe-tune.py --watch 1 --state "$LOG_DIR/audio-tuning" "$AUDIO_TUNING" \
+                </dev/null >"$LOG_DIR/awe-tune.log" 2>&1 &
+            add_pid $! awe-tune
         fi
         # AudioWeaver's 8-channel amplifier output (amp M), mixed to host stereo. The 2026 S/X mixes
         # the Chromium, Browser, game and Bluetooth loopbacks of the "virtual" card into it too and

@@ -98,7 +98,10 @@ if [ "$JOB" = audioweaver ]; then
     cd / || exit 1
     SCRIPT=/opt/audioweaver/$(audio-type --product).aws
     echo "qtcar-service: audioweaver $SCRIPT" >&2
-    exec env -i PATH="$PATH" LD_LIBRARY_PATH=/opt/audioweaver LC_ALL=C \
+    # its command servers (15001-15009) listen on all interfaces; the kit's shim keeps them on
+    # loopback (the car's firewall isn't here, the chroot shares the PC's network)
+    PRELOAD=; [ -f /usr/lib/bind_loopback.so ] && PRELOAD=/usr/lib/bind_loopback.so
+    exec env -i PATH="$PATH" LD_LIBRARY_PATH=/opt/audioweaver LC_ALL=C ${PRELOAD:+LD_PRELOAD=$PRELOAD} \
         ALSA_CONFIG_PATH=/usr/share/alsa/alsa.conf:/etc/asound-awe.conf \
         /opt/audioweaver/AWE_command_line_tesla -nocmd -norate "-script:$SCRIPT"
 fi

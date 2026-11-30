@@ -120,7 +120,7 @@ again at any time (it only does what's missing). Groups:
 | `assets` | missing asset links |
 | `system` | users, `settings.conf` keys, DNS, directories, `/startup.sh`, `qtcar-service`, the `sv` wrapper |
 | `vehicle` | the simulator without its drive-inverter module (tesla-can.py sends that instead) |
-| `audio` | the sound card on snd-aloop (`asound.conf`), audiod without the A2B amplifier bus |
+| `audio` | the sound card on snd-aloop (`asound.conf`), audiod without the A2B amplifier bus, AudioWeaver's command ports on loopback (`bind_loopback.so`) |
 | `identity` | VIN and birthday files (only with `--vin` / `--birthday`) |
 
 These are the Model 3 profile's groups; the Model S/X profile has its own (`mcu2_patch.py --list`
@@ -146,6 +146,7 @@ All on localhost (the chroot shares the host's network).
 | TCP 4030 / 4160 / 4190 / 4060 / 4050 | QtCarVehicle / GpsManager / simulator / NetManager / Audiod |
 | TCP 8002 | valhalla_server |
 | TCP 18466 | audiod's command port |
+| TCP 15001-15011 | AudioWeaver's command servers (Model 3; loopback only through the kit's `bind_loopback.so`, on the car they listen on all interfaces behind its firewall); `tools/awe-tune.py` uses 15001 |
 | UDP 1234 | CAN frames to QtCarVehicle (from tesla-can.py) |
 | UDP 1235 | CAN frames from the simulator to tesla-can.py |
 | UDP 4321 | the UI's requests to the gateway (tesla-can.py answers) |

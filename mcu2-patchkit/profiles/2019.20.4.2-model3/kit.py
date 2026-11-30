@@ -188,6 +188,9 @@ PAYLOAD_FILES = [
     # Sets CefSettings.no_sandbox (and optional CEF logging / DevTools) via a cef_initialize()
     # wrapper. Always built from src/cef_nosandbox.c.
     ('cef', 'usr/lib/cef_nosandbox.so', 0o755, '-'),
+    # Keeps AudioWeaver's command servers (0.0.0.0:15001-15009) on loopback: the chroot shares the
+    # PC's network. Preloaded by qtcar-service for AudioWeaver only. Built from src/bind_loopback.c.
+    ('audio', 'usr/lib/bind_loopback.so', 0o755, '-'),
 ]
 
 # Files earlier kits added that aren't needed: removed where found (with their .orig backups).
@@ -403,7 +406,7 @@ GROUPS = {
     'system': 'passwd, settings.conf, DNS, directories, icu_preload.so, /startup.sh',
     'identity': '/var/etc/vin and /var/etc/birthday (only with --vin / --birthday)',
     'vehicle': 'QtCarSimService without its drive-inverter module (fake vehicle data, VEHICLE=1)',
-    'audio': "asound.conf: the car's sound card on a snd-aloop card (AUDIO=1 in start_all.sh)",
+    'audio': "asound.conf: the car's sound card on a snd-aloop card (AUDIO=1 in start_all.sh); AudioWeaver's command ports on loopback",
     'voice': "voice commands go to the local voice server (voice/voice-server.py), not Google",
 }
 
@@ -414,6 +417,7 @@ BUILDABLE = {
     'usr/lib/icu_preload.so': ('src/icu_preload.c', ['-shared', '-fPIC', '-O2']),
     'usr/lib/egl_pixmap_shim.so': ('src/egl_pixmap_shim.c', ['-shared', '-fPIC', '-O2']),
     'usr/lib/cef_nosandbox.so': ('src/cef_nosandbox.c', ['-shared', '-fPIC', '-O2']),
+    'usr/lib/bind_loopback.so': ('src/bind_loopback.c', ['-shared', '-fPIC', '-O2']),
 }
 
 # The firmware's glibc: what gets built here must not need newer symbol versions
