@@ -523,8 +523,10 @@ def download(url, sha256):
     path = os.path.join(DOWNLOADS, os.path.basename(url.split('?')[0]) or 'download')
     if not os.path.exists(path):
         print(f'            downloading {url}')
+        # archive.ubuntu.com refuses urllib's default User-Agent (Python-urllib/3.x: 403, since late 2026)
+        request = urllib.request.Request(url, headers={'User-Agent': 'mcu2-patchkit/1'})
         try:
-            with urllib.request.urlopen(url, timeout=60) as r, open(path + '.part', 'wb') as f:
+            with urllib.request.urlopen(request, timeout=60) as r, open(path + '.part', 'wb') as f:
                 shutil.copyfileobj(r, f)
         except OSError as e:
             raise FetchError(f'download failed: {e}')

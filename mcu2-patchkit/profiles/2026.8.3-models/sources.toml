@@ -128,7 +128,7 @@ member = "usr/lib/x86_64-linux-gnu/libzstd.so.1"
 
 # probably should add like a debug flag.
 ["usr/bin/gdbserver"]
-url    = "https://deb.debian.org/debian/pool/main/g/gdb/gdbserver_18.1-1_amd64.deb"
+url    = "https://snapshot.debian.org/archive/debian/20260925T202308Z/pool/main/g/gdb/gdbserver_18.1-1_amd64.deb"
 sha256 = "8b3c394edcddcc96839164c5a50c267c7ebfd2d1236044baf231d2d8cfa0512c"
 member = "usr/bin/gdbserver"
 

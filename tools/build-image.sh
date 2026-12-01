@@ -52,12 +52,13 @@ pick_maps() {
 
 # update_root ROOT SUDO: kit + maps into a mounted rootfs
 update_root() {
-    local root=$1 sudo=$2 region
+    local root=$1 sudo=$2 region kit_rc
     step "Patch kit"
     $sudo python3 "$KIT" "$root" -q "${KIT_ARGS[@]}" | sed 's/^/    /'
+    kit_rc=${PIPESTATUS[0]}
     # the kit's download/build cache stays the user's (else a later --sandbox can't add to it)
     [ -z "$sudo" ] || sudo chown -R "$(id -u):$(id -g)" "$TESLA_DIR/mcu2-patchkit/payload" 2>/dev/null
-    [ "${PIPESTATUS[0]}" = 0 ] || die "the patch kit reported errors (above)"
+    [ "$kit_rc" = 0 ] || die "the patch kit reported errors (above)"
     [ "$MAPS" = none ] && return
     step "Maps"
     if [ "$(profile_info "$root" maps)" != true ]; then
