@@ -6,8 +6,7 @@
   </a>
 </div>
 
-<br/>
-<br/>
+<br/><br/>
 
 Runs the Tesla touchscreen UI (QtCar) of the **MCU2** on a Linux PC: the Model 3's (firmware
 2019.20.4.2) and the Model S/X's (2026.8.3, with its instrument cluster). The firmware runs in a
