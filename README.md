@@ -4,6 +4,9 @@
   <a href="https://discord.gg/RDzAbP6rRr">
     <img src="https://dcbadge.limes.pink/api/server/RDzAbP6rRr" alt="Discord Server">
   </a>
+  <a href="https://t.me/+HiheMh96xCoxYWJi">
+    <img src="https://img.shields.io/badge/Telegram-Group-A19679?style=for-the-badge&logo=telegram&logoColor=FFFFFF&labelColor=0088CC" alt="Telegram Group">
+  </a>
 </div>
 
 <br/><br/>
