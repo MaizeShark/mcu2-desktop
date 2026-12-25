@@ -1,4 +1,13 @@
-# mcu2-desktop
+<div align="center">
+  <h1>mcu2-desktop</h1>
+  <h3>Run the Tesla Model 3 & S (MCU2) touchscreen UI on a Linux PC!</h3>
+  <a href="https://discord.gg/RDzAbP6rRr">
+    <img src="https://dcbadge.limes.pink/api/server/RDzAbP6rRr" alt="Discord Server">
+  </a>
+</div>
+
+<br/>
+<br/>
 
 Runs the Tesla touchscreen UI (QtCar) of the **MCU2** on a Linux PC: the Model 3's (firmware
 2019.20.4.2) and the Model S/X's (2026.8.3, with its instrument cluster). The firmware runs in a
