@@ -8,8 +8,12 @@
 RUNDIR=/run/qtcar-sv
 handled() {
     case "$1" in fireplace|dog-mode|hal-9000|camp-mode|camp-mode-holiday|mame|cobalt|cobalt-input|2048|chess|backgammon) return 0 ;; esac
-    # the S/X audiod's media bridges (through the profile's escalator-stub; the Model 3's
+    # the 2023 Model 3's car pictures (the escalator-stub's run-asset-gen)
+    [ "$1" = apviz-assetgen ] && [ -d /etc/sv/apviz-assetgen ] && return 0
+    # the newer firmware's media bridges (through the profile's escalator-stub; the 2019 Model 3's
     # a2dpbridge is a service of ./tesla start)
+    # the 2023 Model 3's service menu: its page server and Chromium (start-service-ui, start-tesla-chromium-odin); the owner's manual
+    case "$1" in qtcar-carserver|service-ui|chromium-odin|dbus-session-chromium-odin|chromium-odin-input|owners-manual|teslabeats) [ -x /opt/odin/service-ui ] && [ -x /usr/local/bin/escalator-stub ] && return 0 ;; esac
     case "$1" in alsaloop-chromium|media1bridge|a2dpbridge) [ -x /usr/local/bin/escalator-stub ] && return 0 ;; esac
     return 1
 }

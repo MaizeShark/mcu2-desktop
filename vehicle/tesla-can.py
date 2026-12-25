@@ -490,7 +490,7 @@ class ChargeModel:
         if self.last is not None and now - self.last < self.EVERY:
             return
         dt, self.last = (now - self.last if self.last is not None else 0.0), now
-        sim = self.snd.sim.values
+        sim = {**self.snd.virtual, **self.snd.sim.values}      # no simulator: virtual
         if sim.get("SIM_chargeState") != "Charging":
             self.level = None
             return
@@ -502,10 +502,10 @@ class ChargeModel:
             return
         amps = max(0.0, self.snd.values.get("BMS_packCurrent", 0.0))
         self.level = min(100.0, self.level + amps * self.PACK_V * dt / 3600 / 1000 / self.PACK_KWH * 100)
-        self.snd.sim.set("SIM_batteryLevel", "%.2f" % self.level)
+        self.snd.set("SIM_batteryLevel", "%.2f" % self.level)
         if amps > 0:                     # "Time Remaining" (hours) at this rate
             hours = (100 - self.level) / 100 * self.PACK_KWH / (amps * self.PACK_V / 1000)
-            self.snd.sim.set("SIM_chargeTimeToFull", "%.2f" % hours)
+            self.snd.set("SIM_chargeTimeToFull", "%.2f" % hours)
         if self.level >= 100:
             for k, v in PRESETS["charge-complete"].items():
                 self.snd.set(k, v)
@@ -607,7 +607,7 @@ class Responder:
                 kind, fn = RESPONSES[name]
                 if kind == "edge" and v in ("0", "IDLE", "NONE"):
                     continue
-                cur = dict(self.snd.values, **self.snd.sim.values)
+                cur = {**self.snd.values, **self.snd.virtual, **self.snd.sim.values}
                 cur.update(("req:" + k, x) for k, x in self.last.items())
                 values = fn(v, cur)
                 for k, val in values.items():
@@ -617,11 +617,233 @@ class Responder:
                           file=sys.stderr, flush=True)
 
 
+# The Model 3 2023.12.1.1 firmware has no QtCarSimService (the database says so, "_meta"): each SIM_*
+# name stands for the CAN signals the 2019 simulator sets for it (measured by setting one value and
+# decoding its frames, notes/session21-*.md), so presets, panel, GPS and BeamNG work as on 2019.
+def _m3_on(v):
+    return str(v).lower() in ("true", "1", "1.0", "on")
+
+
+def _m3_switch(on, off, *names):
+    return lambda v: {n: on if _m3_on(v) else off for n in names}
+
+
+def _m3_value(*names):
+    return lambda v: {n: v for n in names}
+
+
+BLINK_S = 0.4           # half a period (75 flashes a minute)
+
+
+def _m3_blinker(v, side, rear):
+    """The request and the lamps' own status (front, rear). The car itself flashes: ACTIVE_HIGH while the lamps are
+    lit, ACTIVE_LOW between (VAPI_signalLeft/Right, which the 3D car and the arrows follow, is true only for
+    ACTIVE_HIGH). "_blink": {signal: (lit, dark)}, Sender.blink() alternates them; None = stop."""
+    names = ("VCFRONT_indicator%sRequest" % side, "VCFRONT_turnSignal%sStatus" % side, rear + "_turnSignalStatus")
+    if not _m3_on(v):
+        return {**{n: "OFF" for n in names}, "_blink": {n: None for n in names}}
+    return {"_blink": {names[0]: ("ACTIVE_HIGH", "ACTIVE_LOW"), names[1]: ("ON", "OFF"), names[2]: ("ON", "OFF")}}
+
+
+def _m3_hazards(v):
+    left, right = _m3_blinker(v, "Left", "VCLEFT"), _m3_blinker(v, "Right", "VCRIGHT")
+    return {"VCFRONT_hazardLightRequest": "BUTTON" if _m3_on(v) else "NONE", **left, **right,
+            "_blink": {**left["_blink"], **right["_blink"]}}
+
+
+def _m3_door(side, row):
+    """The latch (as on 2019) and the door itself, a signal of its own since then."""
+    return lambda v: {"%s_%sLatchStatus" % (side, row.lower()): "OPENED" if _m3_on(v) else "CLOSED",
+                      "%s_doorClosureStatus%s" % (side, row): "OPEN" if _m3_on(v) else "CLOSED"}
+
+
+def _m3_battery(pct):
+    remaining = 3.4 + float(pct) * (78.3 - 3.4) / 100       # (full pack - buffer) + buffer, kWh
+    return {"BMS_nominalEnergyRemaining": remaining, "BMS_expectedEnergyRemaining": remaining,
+            "BMS_idealEnergyRemaining": remaining, "BMS_socMin": max(0.0, float(pct) - 0.1)}
+
+
+def _m3_pilot(v):
+    on = _m3_on(v)
+    return {"CP_chargeCableState": "CONNECTED" if on else "NOT_CONNECTED",
+            "CP_evseChargeType_UI": "AC_CHARGER_PRESENT" if on else "NO_CHARGER_PRESENT",
+            "CP_pilot": "LINE_CHARGE" if on else "NONE", "CP_pilotCurrent": 40 if on else 0}
+
+
+def _m3_supercharger(v):
+    """A Tesla fast charger on the plug: the 3D car draws its charger only then (VAPI_fastChargerType, ...Brand).
+    Off leaves CP_* to SIM_isPilotGood, which the presets set first."""
+    if not _m3_on(v):
+        return {"FC_type": "SNA", "FC_brand": "SNA", "FC_statusCode": "NOTREADY_SNA", "FC_protocolVersion": 0,
+                "FC_dcVoltage": 0}
+    return {"CP_evseChargeType_UI": "DC_CHARGER_PRESENT", "CP_pilot": "FAST_CHARGE", "FC_type": "SUPERCHARGER",
+            "FC_brand": "TESLA", "FC_statusCode": "EXT_ISOACTIVE", "FC_protocolVersion": 1, "FC_dcVoltage": 390}
+
+
+VIRTUAL_M3_NOSIM = {
+    "SIM_supercharger": _m3_supercharger,       # a name of this tool, not one of the 2019 simulator's
+    "SIM_driveRailOn": _m3_switch("DRIVE", "ACCESSORY", "VCFRONT_vehiclePowerState"),
+    "SIM_driverDoor": _m3_door("VCLEFT", "Front"),
+    "SIM_passFrontDoor": _m3_door("VCRIGHT", "Front"),
+    "SIM_driverRearDoor": _m3_door("VCLEFT", "Rear"),
+    "SIM_passRearDoor": _m3_door("VCRIGHT", "Rear"),
+    "SIM_rearTrunk": _m3_switch("OPENED", "CLOSED", "VCRIGHT_trunkLatchStatus"),
+    "SIM_frontTrunk": _m3_switch("OPENED", "CLOSED", "VCFRONT_frunkLatchStatus"),
+    "SIM_vehicleLockState": _m3_switch("ACTIVE_UI_LOCKED", "ACTIVE_UI_UNLOCKED", "VCSEC_vehicleLockStatus"),
+    "SIM_headLights": _m3_switch("ON", "OFF", "VCFRONT_lowBeamLeftStatus", "VCFRONT_lowBeamRightStatus"),
+    "SIM_parkingLights": _m3_switch("ON", "OFF", "VCFRONT_parkLeftStatus", "VCFRONT_parkRightStatus",
+                                    "VCLEFT_tailLightStatus", "VCRIGHT_tailLightStatus"),
+    "SIM_highbeamSwitch": _m3_switch("ON", "OFF", "VCFRONT_highBeamLeftStatus", "VCFRONT_highBeamRightStatus"),
+    "SIM_frontFogLights": _m3_switch("ON", "OFF", "VCFRONT_fogLeftStatus", "VCFRONT_fogRightStatus"),
+    "SIM_signalLeft": lambda v: _m3_blinker(v, "Left", "VCLEFT"),
+    "SIM_signalRight": lambda v: _m3_blinker(v, "Right", "VCRIGHT"),
+    "SIM_hazardsSwitch": _m3_hazards,
+    # the status (VAPI_parkBrakeApplied) and the red telltale: the 2023 UI lights it from EPBL_telltale/EPBR_telltale
+    # (ParkBrakeStatusMessage), not from the status
+    "SIM_parkBrakeApplied": lambda v: {
+        **{n + "_systemStatus": "PARKED" if _m3_on(v) else "RELEASED" for n in ("EPBL", "EPBR")},
+        **{n + "_telltale": "LAMP_RED_ON" if _m3_on(v) else "LAMP_OFF" for n in ("EPBL", "EPBR")}},
+    "SIM_driverSeatbelt": _m3_switch("OCCUPIED_AND_UNBUCKLED", "NONE", "VCFRONT_driverUnbuckled"),
+    "SIM_chargePortDoor": _m3_switch(1, 0, "CP_chargeDoorOpen", "CP_chargeDoorOpenUI"),
+    "SIM_isPilotGood": _m3_pilot,
+    "SIM_batteryLevel": _m3_battery,
+    "SIM_chargeState": lambda v: {"BMS_userChargeStatus": {
+        "disconnected": "DISCONNECTED", "charging": "CHARGING", "complete": "CHARGE_COMPLETE",
+        "stopped": "CHARGE_STOPPED"}.get(str(v).lower(), str(v))},
+    "SIM_chargePortLatch": lambda v: {"CP_latchState": str(v).upper()},
+    "SIM_chargerProximity": lambda v: {"CP_proximity": "LATCHED" if float(v) >= 2 else "DISCONNECTED"},
+    "SIM_chargeTimeToFull": _m3_value("BMS_chgTimeToFull"),
+    "SIM_hvacOutsideTemp": _m3_value("VCFRONT_tempAmbientFiltered"),
+    "SIM_hvacInsideTemp": _m3_value("VCRIGHT_hvacCabinTempEst"),
+    **{"SIM_tpmsPressure" + w: _m3_value("TPMS_pressure" + w) for w in ("FL", "FR", "RL", "RR")},
+    "DI_uiSpeedHighSpeed": _m3_value("DI_uiSpeed"),         # this firmware has one speed signal
+}
+
+# what the simulator sends for a parked car that nothing else here sets: the car's configuration
+# (GTW_carConfig), the body controllers, the battery and the climate feedback
+PARKED_M3_NOSIM = {
+    "GTW_country": 0x5553, "GTW_mapRegion": "US", "GTW_chassisType": "3_CHASSIS", "GTW_drivetrainType": "RWD",
+    # premium connectivity: QtCar derives the streaming (Spotify, TuneIn), Browser and video features from it
+    "GTW_connectivityPackage": "PREMIUM",
+    "GTW_exteriorColor": "DEEP_BLUE", "GTW_wheelType": "STILETTO_20", "GTW_packEnergy": "LR",
+    "GTW_headlamps": "PREMIUM", "GTW_roofGlassType": "TSA3_PET", "GTW_tpmsType": "CONTI_2",
+    "GTW_frontSeatHeaters": "KONGSBERG_LOW_POWER", "GTW_rearSeatHeaters": "KONGSBERG_LOW_POWER",
+    "GTW_frontFogLamps": "INSTALLED", "GTW_rightHandDrive": "LEFT",
+    # memory seat, mirrors and power column (VAPI_hasMemorySeats/hasMemoryMirrors/powerSteeringColumn): with none of
+    # them the new driver profile's "positions" popup is empty (ProfilePanel.cpp:1292 assert) and Easy Entry is missing
+    "GTW_frontSeatType": "PREMIUM_TESLA", "GTW_memoryMirrors": "SMR", "GTW_powerSteeringColumn": "TK",
+    "SIM_driveRailOn": "false", "VCFRONT_driverPresent": 1, "SIM_driverSeatbelt": "false",
+    "SIM_driverDoor": "false", "SIM_passFrontDoor": "false", "SIM_driverRearDoor": "false",
+    "SIM_passRearDoor": "false", "SIM_rearTrunk": "false", "SIM_frontTrunk": "false",
+    "SIM_headLights": "false", "SIM_parkingLights": "false", "SIM_highbeamSwitch": "false",
+    "SIM_frontFogLights": "false", "VCFRONT_hazardLightRequest": "NONE",
+    "SIM_vehicleLockState": "false", "SIM_parkBrakeApplied": "false", "SIM_chargePortDoor": "false",
+    "SIM_chargeState": "Disconnected", "SIM_chargePortLatch": "Disengaged", "SIM_isPilotGood": "false",
+    # the red BRAKE and airbag telltales light on the all-zero values: brake fluid "SNA" (VAPI_brakeFluidLow), airbag
+    # restraints control unit "not armed" (VAPI_telltaleAirbag), the passenger airbag lamp "on" (checked in the sandbox)
+    "VCFRONT_brakeFluidLevel": "NORMAL", "RCM_armStatus": "RCM_ARMED",
+    "EPBL_uiParkAvailable": 1, "EPBR_uiParkAvailable": 1,
+    "RCM_passAirbagIndicatorRequest": "RCM_PASSENGER_AIRBAG_INDICATOR_OFF",
+    "BMS_nominalFullPackEnergy": 78.3, "BMS_energyBuffer": 3.4, "BMS_packVoltage": 399, "SIM_batteryLevel": 66,
+    "VCRIGHT_hvacPowerState": "ON", "VCRIGHT_hvacBlowerSegment": "2", "VCRIGHT_hvacAirDistributionMode": "PANEL_FLOOR",
+    "VCRIGHT_hvacRecirc": "RECIRC", "VCRIGHT_hvacSystemNominal": 1,     # else climate keeper: "system fault"
+    # else every profile change says "driver's seat hasn't been calibrated"
+    **{"%s_frontSeat%sCalibrated" % (side, axis): 1 for side in ("VCLEFT", "VCRIGHT")
+       for axis in ("Track", "Back", "Lift", "Tilt")},
+    "SIM_hvacOutsideTemp": 18.5, "SIM_hvacInsideTemp": 20,
+}
+
+
+def _m3_fog(v, cur):
+    """The fog lamps only light with the headlights on (QtCar asks for them all the time:
+    GUI_frontFogRequest is true by default)."""
+    return {"SIM_frontFogLights": "true" if v == "1" and cur.get("SIM_headLights") == "true" else "false"}
+
+
+def _m3_light_switch(v, cur):
+    head, park = {"ON": (True, True), "PARKING": (False, True), "OFF": (False, False)}.get(v, (None, None))
+    if head is None:
+        return {}
+    return {"SIM_headLights": "true" if head else "false", "SIM_parkingLights": "true" if park else "false",
+            "SIM_frontFogLights": "true" if head and cur.get("req:UI_frontFogSwitch") == "1" else "false"}
+
+
+_M3_SCREEN = [3]
+
+
+def _m3_screen(v):
+    """The 2023 Model 3's center screen state (CD_displayState): 3 on, 5 the charging screen, 8 the dog mode screen.
+    On the car QtCar's display state manager picks it (dog: climate keeper "dog", no driver, doors closed; charging:
+    charging and unlocked), but the kit switches that manager off on the Model 3 (it blanks the screen without the
+    car's data), so the panel sets the state itself. In a thread: no data value request under the sender's lock."""
+    state = int(float(v))
+    was, _M3_SCREEN[0] = _M3_SCREEN[0], state
+
+    def run():
+        if state == 8 or was == 8:      # dog mode: climate keeper "dog" (2), off again (0) when leaving it
+            dv_request(4070, "_data_set_value_request_?name=GUI_keepClimateOn&value=%d" % (2 if state == 8 else 0), 1)
+        dv_request(4070, "_data_set_value_request_?name=CD_displayState&value=%d" % state, 1)
+    threading.Thread(target=run, daemon=True).start()
+    return {}
+
+
+def m3_charger_readouts(snd, every=2):
+    """2023 Model 3: no CAN message of this firmware sets the charging screen's kW, V, A and phases (VAPI_charger*,
+    VAPI_fastChargeCurrent; QtCarVehicle only publishes them), so set them as QtCarVehicle's data values from the
+    charge state and the pack's charge current: AC 3 x 230 V (92 % into the pack), DC = pack current."""
+    def run():
+        while True:
+            with snd.lock:
+                on = snd.virtual.get("SIM_chargeState") == "Charging"
+                fast = snd.virtual.get("SIM_supercharger") == "true"
+                amps = max(0.0, float(snd.values.get("BMS_packCurrent", 0) or 0))
+                volts = float(snd.values.get("BMS_packVoltage", 0) or 0) or 399.0
+            ac = on and not fast
+            wall = amps * volts / 1000 / 0.92 if ac else 0.0        # kW from the grid
+            for k, v in (("VAPI_chargerPower", round(wall, 1)), ("VAPI_chargerVoltage", 230 if ac else 0),
+                         ("VAPI_chargerCurrent", round(wall * 1000 / 690) if ac else 0),
+                         ("VAPI_chargerPhases", 3 if ac else 0),
+                         ("VAPI_chgPilotCurrent", 16 if ac else 0), ("VAPI_maxPilotCurrent", 16 if ac else 0),
+                         ("VAPI_maxLineCurrent", 16 if ac else 0),     # the "16/16 A" on the charging screen
+                         ("VAPI_fastChargeCurrent", round(amps) if on and fast else 0)):
+                dv_request(4030, "_data_set_value_request_?name=%s&value=%s" % (k, v), 1)
+            time.sleep(every)
+    threading.Thread(target=run, daemon=True).start()
+
+
+def _use_m3_nosim():
+    RESPONSES["UI_frontFogSwitch"] = ("level", _m3_fog)
+    RESPONSES["UI_lightSwitch"] = ("level", _m3_light_switch)
+    VIRTUAL.update(VIRTUAL_M3_NOSIM)
+    VIRTUAL["X_screen"] = _m3_screen
+    PRESETS["parked"] = {**PRESETS["parked"], **PARKED_M3_NOSIM}
+    del PRESETS["parked"]["DI_ptcStateUI"]          # gone in this firmware
+    for name in ("unplugged", "charging", "charge-complete"):
+        PRESETS[name] = {**PRESETS[name], "SIM_supercharger": "false"}
+    PRESETS["charging"]["BMS_packCurrent"] = 25.4   # 11 kW AC: 3 x 230 V x 16 A, 92 % into the 399 V pack
+    PRESETS["supercharging"] = {**PRESETS["charging"], "SIM_supercharger": "true",
+                                "BMS_packCurrent": 250}     # about 100 kW DC
+    CONTROLS.insert(next(i for i, c in enumerate(CONTROLS) if c["title"] == "Charging") + 1,
+                    {"title": "Screens", "rows": [{"items": [
+                        {"toggle": "dog mode screen", "on": {"X_screen": "8"}, "off": {"X_screen": "3"}},
+                        {"toggle": "charging screen", "on": {"X_screen": "5"}, "off": {"X_screen": "3"}}]}]})
+    states = next(c for c in CONTROLS if c["title"] == "Charging")["rows"][0]["items"]
+    for item in states:
+        if item["preset"] == "charging":
+            item["match"] = {**item["match"], "SIM_supercharger": "false"}
+    states.insert(2, {"preset": "supercharging",
+                      "match": {"SIM_chargeState": "Charging", "SIM_supercharger": "true"}})
+    SIM_IDS.clear()
+
+
 def load_db(path):
     global HEADER, TX_PORT, CAR
     if not os.path.exists(path):
         sys.exit("no signal database at %s\nmake it with: vehicle/extract-can-db.py <rootfs>" % path)
     db = json.load(open(path))
+    meta = db.pop("_meta", {})
+    if meta.get("simulator") is False:
+        _use_m3_nosim()
     if any("busname" in m for m in db.values()):
         # the S/X 2026 firmware: all buses are in the database, but QtCarVehicle only reads the
         # gateway's ETH stream (the other tables are for the diagnostic CAN viewer)
@@ -774,10 +996,50 @@ class SimValues:
                     dv_request(self.PORT, "_data_set_value_request_?name=%s&value=%s" % (k, urllib.parse.quote(str(self.values[k]))))
 
 
+class Values(dict):
+    """signal -> value, remembering which signals changed since frames() last looked: it then
+    re-encodes only the messages concerned instead of every signal of every message on each tick
+    (all-zero sends 5500 signals, the Python loop used 80 % of a fast core and fell behind on a
+    laptop: QtCar saw its messages time out, values flipped to <invalid> and back)."""
+    def __init__(self, *a):
+        super().__init__(*a)
+        self.dirty = set()
+        self.everything = True
+    def __setitem__(self, k, v):
+        if k not in self or dict.__getitem__(self, k) != v:
+            self.dirty.add(k)
+        dict.__setitem__(self, k, v)
+    def __delitem__(self, k):
+        self.dirty.add(k); dict.__delitem__(self, k)
+    def pop(self, k, *d):
+        if k in self:
+            self.dirty.add(k)
+        return dict.pop(self, k, *d)
+    def setdefault(self, k, d=None):
+        if k not in self:
+            self[k] = d
+        return dict.__getitem__(self, k)
+    def update(self, *a, **kw):
+        for k, v in dict(*a, **kw).items():
+            self[k] = v
+    def clear(self):
+        dict.clear(self); self.everything = True
+    def popitem(self):
+        self.everything = True
+        return dict.popitem(self)
+
+
 class Sender:
     def __init__(self, db, sigs, target, yield_=True, sim_port=None):
         self.db, self.sigs = db, sigs
-        self.values = {}         # signal -> value
+        self.values = Values()   # signal -> value
+        self._names = {}         # (message, base) -> {signal: None} of the signals set (frames())
+        self._tmpl = {}          # (message, base) -> the encoded frame without counter and checksum
+        self._cnt = {}           # (message, base) -> counter signals that could apply
+        self._cks = {}           # (message id, base) -> index of the checksum byte or None
+        self.blinking = {}       # signal -> (value while lit, value while dark), from "_blink"
+        self.blink_next = 0.0    # when the lamps change next
+        self.blink_lit = False
         self.virtual = {}        # VIRTUAL name -> the value it was set to (for the panel)
         self.lock = threading.Lock()
         self.counters = {}
@@ -839,9 +1101,19 @@ class Sender:
             if "_later" in values:
                 delay, later = values.pop("_later")
                 threading.Timer(delay, self._set_locked, (later,)).start()
+            for k, pair in values.pop("_blink", {}).items():
+                if pair is None:
+                    self.blinking.pop(k, None)
+                else:
+                    if not self.blinking:       # the first one: lit at the next tick
+                        self.blink_next, self.blink_lit = 0.0, False
+                    self.blinking[k] = pair
+                    self.set(k, pair[0 if self.blink_lit else 1])
             for k, v in values.items():
                 self.set(k, v)
             self.virtual[name] = str(text)
+            if name.startswith("SIM_tpmsPressure"):
+                self.tpms_warning(name[-2:], float(text))
             return
         if name.startswith("SIM_"):
             self.sim.set(name, str(text).lower() if str(text).lower() in ("true", "false") else str(text))
@@ -852,6 +1124,17 @@ class Sender:
             raise KeyError("unknown signal %s (try --find)" % name)
         self.values[name] = parse_value(self.sigs[name][1], str(text))
 
+    def blink(self, now):
+        """Flash the turn signals: all lamps change together, and their frames go out at once."""
+        if not self.blinking or now < self.blink_next:
+            return
+        self.blink_next = now + BLINK_S
+        self.blink_lit = not self.blink_lit
+        for name, pair in self.blinking.items():
+            self.set(name, pair[0 if self.blink_lit else 1])
+            mname, s = self.sigs[name]
+            self.next_due.pop((mname, s["base"]), None)
+
     def tpms_warning(self, wheel, bar):
         """The TPMS module's soft warning for a wheel (and the global one) from its pressure."""
         self.values["TPMS_softWarning" + wheel] = float(bar < TPMS_WARN_BAR)
@@ -860,13 +1143,15 @@ class Sender:
 
     def checksum(self, m, base, frame):
         """Fill in the checksum byte, if the message has one (VehicleUtils::calculateChecksum)."""
-        for sname, s in m["signals"].items():
-            if (s["base"] == base or s["base"] == "00" * 8) and sname.endswith("Checksum") \
-                    and len(s["bits"]) == 8 and s["bits"][0] % 8 == 0:
-                idx = s["bits"][0] // 8
-                cid = m["id"]
-                frame[idx] = ((cid & 0xff) + (cid >> 8) + sum(b for i, b in enumerate(frame[:m["dlc"]]) if i != idx)) & 0xff
-                return
+        ck = (m["id"], base)
+        if ck not in self._cks:
+            self._cks[ck] = next((s["bits"][0] // 8 for sname, s in m["signals"].items()
+                                  if (s["base"] == base or s["base"] == "00" * 8) and sname.endswith("Checksum")
+                                  and len(s["bits"]) == 8 and s["bits"][0] % 8 == 0), None)
+        idx = self._cks[ck]
+        if idx is not None:
+            cid = m["id"]
+            frame[idx] = ((cid & 0xff) + (cid >> 8) + sum(b for i, b in enumerate(frame[:m["dlc"]]) if i != idx)) & 0xff
 
     def selector_bits(self, mname):
         """Bits of a multiplexed message that select the branch (empty if not multiplexed)."""
@@ -983,23 +1268,45 @@ class Sender:
 
     def frames(self, now):
         """(key, message, bytes) for each message branch with signals set that is due now."""
-        groups = {}
-        for name, v in self.values.items():
-            mname, s = self.sigs[name]
-            groups.setdefault((mname, s["base"]), []).append((s, v))
-        for (mname, base), items in groups.items():
-            key = (mname, base)
+        vals = self.values
+        if vals.everything or vals.dirty:
+            if vals.everything:
+                self._names.clear(); self._tmpl.clear()
+                changed = list(vals)
+            else:
+                changed = list(vals.dirty)
+            vals.dirty.clear(); vals.everything = False
+            for name in changed:
+                mname, s = self.sigs[name]
+                key = (mname, s["base"])
+                if name in vals:
+                    self._names.setdefault(key, {})[name] = None
+                else:
+                    grp = self._names.get(key)
+                    if grp is not None:
+                        grp.pop(name, None)
+                        if not grp:
+                            del self._names[key]
+                self._tmpl.pop(key, None)
+        for key, names in self._names.items():
+            mname, base = key
             cid = self.db[mname]["id"]
             if now < self.next_due.get(key, 0) or now - self.foreign.get(cid, -9) < 1 or now - self.sim_ids.get(cid, -9) < 1:
                 continue    # someone else sends it, or the sim does and merge() writes our values into its frames
-            period = self.db[mname]["period_ms"] or 1000
-            self.next_due[key] = now + min(max(period, 20), 1000) / 1000.0
             m = self.db[mname]
-            frame = bytearray.fromhex(base)
-            for s, v in items:
-                encode_into(frame, s, v)
-            cnt = next((s for sname, s in m["signals"].items() if (s["base"] == base or s["base"] == "00" * 8)
-                        and sname.endswith("Counter") and sname not in self.values), None)
+            period = m["period_ms"] or 1000
+            self.next_due[key] = now + min(max(period, 20), 1000) / 1000.0
+            tmpl = self._tmpl.get(key)
+            if tmpl is None:
+                frame = bytearray.fromhex(base)
+                for name in names:
+                    encode_into(frame, self.sigs[name][1], vals[name])
+                tmpl = self._tmpl[key] = bytes(frame)
+            frame = bytearray(tmpl)
+            if key not in self._cnt:
+                self._cnt[key] = [(sname, sg) for sname, sg in m["signals"].items()
+                                  if (sg["base"] == base or sg["base"] == "00" * 8) and sname.endswith("Counter")]
+            cnt = next((sg for sname, sg in self._cnt[key] if sname not in vals), None)
             if cnt:
                 c = self.counters.get(key, 0)
                 encode_into(frame, cnt, c)
@@ -1010,6 +1317,7 @@ class Sender:
     def tick(self, now):
         self.watch(now)
         self.merge(now)
+        self.blink(now)
         for key, m, frame in self.frames(now):
             self.sock.sendto(m["id"].to_bytes(HEADER, "big") + frame[:m["dlc"] if HEADER == 4 else 8], self.target)
             self.record(m["id"], frame, "set", now)
@@ -1249,6 +1557,8 @@ def main():
     # QtCar's outgoing frames: answered with --respond, shown on the panel
     if HEADER == 4:     # the S/X database
         keep_vehicle_values({"GUI_canPowerConvenienceFeatures": "true"})
+    elif "X_screen" in VIRTUAL:     # the 2023 Model 3 (no simulator)
+        m3_charger_readouts(snd)
     responder = Responder(snd, args.respond) if args.respond or args.http else None
     charge = ChargeModelSX(snd, responder.last if responder else {}) if HEADER == 4 else ChargeModel(snd)
     try:

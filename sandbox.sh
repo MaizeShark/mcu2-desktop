@@ -60,12 +60,28 @@ CENTER=${CENTER:-1920x1200}
 SX=""; [ -n "$CLUSTER" ] && SX=1                            # an S/X profile (with or without --no-cluster)
 [ "$CLUSTER_ON" = 1 ] || CLUSTER=""
 CEF=0; [ -f "$ROOT/usr/lib/libcef.so" ] && CEF=1          # the Model 3's browser (CEF in QtCar)
-MESA=""; [ -f "$ROOT/opt/mesa/env.sh" ] && MESA=/opt/mesa/env.sh
+MESA=""; [ -f "$ROOT/opt/mesa/env.sh" ] && MESA=/opt/mesa/env.sh   # a newer system (S/X, Model 3 2023)
 QARGS="--touch evdev,autorange"
-# S/X: QtCar picks its layout from --cid and the size (on the car QCSIZE, RunQtCar.env)
-[ -n "$SX" ] && QARGS="-graphicssystem raster --cid --size $CENTER $QARGS"
+# newer firmware: QtCar picks its layout from --cid and the size (on the car QCSIZE, RunQtCar.env)
+[ -n "$MESA" ] && QARGS="-graphicssystem raster --cid --size $CENTER $QARGS"
 # the S/X profile's startup.sh runs QtCar --emulated (the panels count as on, see its kit.py)
 [ -n "$SX" ] && QARGS="$QARGS --emulated"
+
+# newer firmware: every service runs as root here, and the firmware's D-Bus policy lets each own only its names
+# as its own user. Sandbox only: never in the kit, the real chroot runs them as the firmware's users.
+if [ -n "$MESA" ] && [ ! -e "$ROOT/etc/dbus-1/system.d/zz-sandbox-root.conf" ]; then
+    cat > "$ROOT/etc/dbus-1/system.d/zz-sandbox-root.conf" <<'EOF'
+<!DOCTYPE busconfig PUBLIC "-//freedesktop//DTD D-BUS Bus Configuration 1.0//EN"
+ "http://www.freedesktop.org/standards/dbus/1.0/busconfig.dtd">
+<!-- sandbox only (sandbox.sh runs every service as root in the container) -->
+<busconfig>
+  <policy user="root">
+    <allow own="*"/>
+    <allow send_destination="*"/>
+  </policy>
+</busconfig>
+EOF
+fi
 
 cat > "$ROOT/sandbox-qtcar.sh" <<'EOF'
 #!/bin/sh
@@ -85,7 +101,7 @@ fi
 [ -n "$SB_MESA" ] && . "$SB_MESA"
 BIN=${SB_BIN:-QtCar}
 PRELOAD=""
-for so in icu_preload egl_pixmap_shim egl_media_pixmap_shim cef_nosandbox sandbox_escalator_stub; do
+for so in icu_preload egl_pixmap_shim egl_media_pixmap_shim viz_charger_shim cef_nosandbox sandbox_escalator_stub; do
     [ -f /usr/lib/$so.so ] && PRELOAD=$PRELOAD${PRELOAD:+:}/usr/lib/$so.so
 done
 [ "$1" = gdb ] || LD_PRELOAD=$PRELOAD exec ./$BIN $SB_ARGS $QTCAR_ARGS
@@ -200,6 +216,13 @@ if [ "$TOUCH" = 1 ]; then
 fi
 
 [ "$AUDIODEV" = 1 ] && DEV+=(--device /dev/snd)
+# BT_TTY=/dev/pts/N: a Bluetooth controller's "UART" for bsa_server (a real one needs root; a
+# test one is any program answering HCI on a pty). With QCSVC_NOUSER= (empty) the services run as
+# their own users, which Bluetooth's D-Bus policy needs; the rootfs' files then get their owners
+# (give them back with: podman unshare chown -R 0:0 ROOTFS/home).
+[ -n "${BT_TTY:-}" ] && DEV+=(--device "$BT_TTY:/dev/ttyS0")
+# SANDBOX_HOSTS="name:ip ...": entries for the container's /etc/hosts (e.g. a stand-in for Tesla's server)
+for h in ${SANDBOX_HOSTS:-}; do DEV+=(--add-host "$h"); done
 if [ "$VIDEODEV" = 1 ]; then for v in /dev/video*; do DEV+=(--device "$v"); done; fi
 USBDIR=/home/tesla/media/usb-music; [ -n "$SX" ] && USBDIR=/mnt/media/usb-music   # see start.sh
 [ -n "$MUSIC" ] && DEV+=(-v "$MUSIC:$USBDIR:ro")
@@ -217,11 +240,11 @@ done
 IPC=(); [ -n "$MESA" ] && IPC=(--ipc host)
 CL=""
 [ -n "$CLUSTER" ] && CL="(while :; do SB_BIN=QtCarCluster SB_DISPLAY=:97.1 SB_HOME=/home/qtcluster SB_ARGS='-graphicssystem raster --isic --ic --window 1.5' SB_MESA=$MESA NOBROWSER= GDBX= /sandbox-qtcar.sh $MODE; echo '=== sandbox: QtCarCluster exited, restarting'; sleep 2; done) >/out/cluster.log 2>&1 &"
-HOMEQ=""; [ -n "$SX" ] && HOMEQ=/home/tesla
+HOMEQ=""; [ -n "$MESA" ] && HOMEQ=/home/tesla
 
 # label=disable: with SELinux enforcing (Fedora) container_t may not execute the host's
 # loader and gdb under /host ("Permission denied")
-podman run --rm --timeout $((T + 20)) --network host --security-opt label=disable "${IPC[@]}" -e QCSVC_NOUSER=1 -e WIFI_DEV="${WIFI_DEV:-}" -e QTCAR_ARGS="${QTCAR_ARGS:-}" -e CEF_EXTRA_ARGS="${CEF_EXTRA_ARGS:-}" -e CEF_REMOTE_DEBUGGING_PORT="${CEF_REMOTE_DEBUGGING_PORT:-}" -v /:/host:ro "${DEV[@]}" \
+podman run --rm --timeout $((T + 20)) ${SANDBOX_PODMAN_ARGS:-} --network host --security-opt label=disable "${IPC[@]}" -e QCSVC_NOUSER="${QCSVC_NOUSER-1}" -e AUDIOD_ARGS="${AUDIOD_ARGS:-}" -e AWE_LAYOUT="${AWE_LAYOUT:-}" -e TESLA_MEDIA_DISPLAY=:97.0 -e WIFI_DEV="${WIFI_DEV:-}" -e QTCAR_ARGS="${QTCAR_ARGS:-}" -e CEF_EXTRA_ARGS="${CEF_EXTRA_ARGS:-}" -e CEF_REMOTE_DEBUGGING_PORT="${CEF_REMOTE_DEBUGGING_PORT:-}" -v /:/host:ro "${DEV[@]}" \
     -v /tmp/.X11-unix:/tmp/.X11-unix -v "$OUT":/out --rootfs "$ROOT" /bin/sh -c "
     $SVC
     sleep 3

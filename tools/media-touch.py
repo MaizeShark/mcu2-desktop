@@ -12,6 +12,7 @@ import errno
 import hashlib
 import json
 import os
+import re
 import socket
 import struct
 import threading
@@ -26,6 +27,12 @@ ABS_MT_SLOT, ABS_MT_POSITION_X, ABS_MT_POSITION_Y, ABS_MT_TRACKING_ID = 47, 53, 
 
 
 def geometry(path):
+    """The rectangles QtCar writes for the window. The S/X names its files
+    X.touch-Y-cid.geometry, the Model 3 2023 X-cid.geometry."""
+    return read_geometry(path) or read_geometry(re.sub(r"\.touch-[A-Za-z]+", "", path))
+
+
+def read_geometry(path):
     try:
         with open(path, encoding="ascii") as source:
             for line in source:

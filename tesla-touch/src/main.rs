@@ -44,6 +44,8 @@ Usage: tesla-touch [options]
   --panel WxH       with --from: the panel's pixel size. The UI (--size, default 1920x1200)
                     is shown scaled to fit with black bars; touches are mapped to it.
   --rotate DIR      with --from: panel rotation (normal, left, right, inverted) [normal]
+  --stretch         with --from: the UI fills the whole panel (each axis scaled on its own)
+                    instead of fitting with black bars
   --no-cursor       don't force a visible arrow cursor
   -v, --verbose     log every touch frame
   -h, --help
@@ -60,6 +62,7 @@ struct Args {
     from: Option<PathBuf>,
     panel: Option<(i32, i32)>,
     rotation: passthrough::Rotation,
+    stretch: bool,
 }
 
 fn parse_size(v: &str, opt: &str) -> Result<(i32, i32), String> {
@@ -80,6 +83,7 @@ fn parse_args() -> Result<Args, String> {
         from: None,
         panel: None,
         rotation: passthrough::Rotation::Normal,
+        stretch: false,
     };
     let mut it = std::env::args().skip(1);
     while let Some(arg) = it.next() {
@@ -101,6 +105,7 @@ fn parse_args() -> Result<Args, String> {
             "--from" => a.from = Some(value()?.into()),
             "--panel" => a.panel = Some(parse_size(&value()?, "--panel")?),
             "--rotate" => a.rotation = passthrough::Rotation::parse(&value()?)?,
+            "--stretch" => a.stretch = true,
             "--no-cursor" => a.cursor = false,
             "-v" | "--verbose" => a.verbose = true,
             "-h" | "--help" => {
@@ -168,7 +173,11 @@ fn run(args: Args) -> Result<(), Box<dyn std::error::Error>> {
     if let Some((dev, name)) = source {
         let panel = args.panel.unwrap_or((width, height));
         let output = args.rotation.output_size(panel);
-        let lb = passthrough::Letterbox::fit(width, height, output.0, output.1);
+        let lb = if args.stretch {
+            passthrough::Letterbox::stretch(width, height, output.0, output.1)
+        } else {
+            passthrough::Letterbox::fit(width, height, output.0, output.1)
+        };
         let (tx, rx) = mpsc::channel();
         {
             let tx = tx.clone();

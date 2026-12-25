@@ -14,20 +14,33 @@
 Send the output of `./tesla logs` and the run's folder `logs/<date-time>/` (the summary names
 it). `config` in there shows the settings used. For a service that hangs or behaves oddly,
 `./tesla start --strace "SERVICE"` records what it does (`strace-SERVICE.txt` in the folder).
+When the UI is slow or sound stutters, start with `--debug` (`DEBUG=1` in tesla.conf): every 5 s
+(`DEBUG_INTERVAL`) `stats.log` in the folder gets the PC's CPU use, how much of the time programs
+waited for a CPU or the disk, the clock, temperature, free memory, swap, the GPU's load and the
+busiest programs; `./tesla logs` sums it up (averages, peaks, the worst moments).
 
 ## Symptoms
 
 | Symptom | Cause / fix |
 |---|---|
+| The UI is sluggish (scrolling, taps late), e.g. while music plays | run with `--debug` and look at `./tesla logs`' "Load" lines: a high "waiting for a CPU" with one program on top = that program (software rendering? `--no-gpu`?); a low clock or throttle events = the PC is too hot or on battery; "for the disk" = a slow drive (`IMAGE_RAM`); little free memory / growing swap = too little RAM |
 | `port 4160 is in use` (or 4220, 4030, ...) | a leftover of an earlier run (`./tesla stop`), or the sandbox (`podman ps`, `podman kill <id>`) |
 | `the image is mounted at X, not at chroot/` | it's mounted elsewhere (by hand, or an old mount point); mounting it twice would corrupt it. `sudo umount X` |
 | `couldn't unmount chroot/, it's busy` | the list below it shows who holds it (a shell inside it, a file indexer, ...); stop that, then `sudo umount chroot` |
 | `the image was patched by another kit version` | `./tesla build-image` (after a `git pull`) |
+| Browser or Theater ignores touches | `xwininfo` is missing on the PC (`logs/latest/browser-touch.log`; `./tesla check` warns) |
+| Routes start somewhere other than the car's arrow | the arrow is `--gps`; a route's start is only set from `--gps` with a fixed start (`LAT,LON`, `--pos`, `--path`) at `./tesla start`, otherwise after the car has moved 30 m |
+| TuneIn is silent, other sounds work | `logs/latest/chromium-app.log`: `Unknown PCM` = the image needs `./tesla build-image` |
 | Media -> USB stays at "Loading..." | the audio services didn't come up (`./tesla status`); with a kit before 2026-09-24 they waited 50 s for the car's gateway: `./tesla build-image` |
 | No sound | the `pw-play` stream on another output than you listen to (`wpctl status`, Streams; `./tesla start` sends it to the default output at the start, a later change of the default doesn't move it: pavucontrol); `./tesla logs` (pump errors? audio services without output?); `snd-aloop` loaded without `id=model3`: `sudo modprobe -r snd-aloop` and start again |
 | Sound stutters / mostly silent | `./tesla logs` shows many pump errors: the loopback card is taken by PulseAudio/PipeWire (install `tools/99-tesla-sound.rules`, then reload snd-aloop), or the kernel tick is coarse and the high-resolution clock didn't come up (`audio-clock.log`) |
+| Sound "crunchy" / chopped (Model 3 2023) | AudioWeaver, the car's whole DSP, needs 1.5-1.9 Gcycles/s (two threads at ~60 % each on a laptop held at 1.6 GHz by its power limit); when it misses its 4 ms deadline audiod fills the gap with silence (25-90 % holes). Real-time priority, core pinning, the governor, C-states and `--native` do not help; a faster clock does (a desktop at 4.6 GHz is clean). `--audio-lite lean` (the car's reduced layout, -78 %), or `on` / `full` (-27 % / -50 %) cut its CPU over its command port (-27 % / -50 %; experimental, not yet verified on a real run; see `notes/session21-2026-12-11.md`) |
 | Bluetooth music silent | select the Bluetooth source ("Phone") in the Media app; `a2dpbridge` must run (`./tesla status`) |
 | The PC's Bluetooth doesn't work after a run | `./tesla stop` normally gives it back; else `sudo modprobe -r btusb && sudo modprobe btusb`, or a reboot |
+| Model 3 2023: the car is missing from tire pressure, Software or the charge screen | the pictures are rendered once per car look (color, wheels), about a minute after the first start; still empty: `./tesla build-image`, then see `/run/qtcar-sv/apviz-assetgen.log` in the chroot |
+| Model 3 2023: service mode's menu white or "can't be reached" | the image needs `./tesla build-image`; else in the chroot `/run/qtcar-sv/{service-ui,chromium-odin,qtcar-carserver}.log` |
+| Model 3 2023: Browser and Theater silent, Spotify plays | `./tesla status` must list `media1bridge` (started with `--audio` since 2026-12-21); its log is `logs/latest/media1bridge.log` |
+| Model 3 2023: romance mode / fireplace black, Spotify, Bluetooth and Radio gone after `--media-server` | fixed 2026-12-21 (the fireplace: `./tesla build-image`, its GStreamer player needs the S/X way of starting; the sources: the media server stand-in now lists the built-in sources too) |
 | Camera picture black | the source must deliver frames; `camera.log` has ffmpeg's messages; shift into R |
 | GPS: the car doesn't move | a receiver indoors has no fix (`gps.log`: RMC status V); GpsManager not running (`./tesla status`) |
 | Navigation: "maps missing" or no route | maps not installed (`./tesla check`); the destination is outside the installed region; online routing doesn't work |

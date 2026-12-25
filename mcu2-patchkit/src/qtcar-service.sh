@@ -21,6 +21,8 @@ if [ "$1" = "--list" ]; then
     echo audioweaver
     echo audiod
     echo a2dpbridge
+    [ -d /etc/sv/apviz ] && echo apviz
+    [ -d /etc/sv/apviz-assetgen ] && echo apviz-assetgen
     echo dbus; echo bsa_server; echo btd; echo wpa_supplicant; echo connman
     echo fireplace; echo dog-mode; echo hal-9000; echo camp-mode; echo camp-mode-holiday; echo mame; echo cobalt
     [ -d /usr/tesla/UI/standalone_apps ] && echo 2048 chess backgammon
@@ -43,10 +45,11 @@ if [ "$JOB" = escalator-stub ]; then
     exec /usr/local/bin/escalator-stub
 fi
 
-# The 2026 S/X firmware runs media web apps in a separate Chromium process. Its runit scripts
-# depend on minijail, cgroups and sv, so the profile installs a direct launcher for these jobs.
-case "$JOB" in media-webapp-server|dbus-session-chromium-app|chromium-adapter|chromium-app-input|chromium-app|dbus-session-chromium|chromium-input|chromium|dbus-session-chromium-fullscreen|chromium-fullscreen-input|chromium-fullscreen)
-    [ -x /usr/local/bin/tesla-media-service ] || { echo "qtcar-service: media jobs need the S/X profile" >&2; exit 1; }
+# The newer firmware (S/X, Model 3 2023) runs the Browser, web apps and Theater in separate Chromium
+# processes. Their runit scripts depend on minijail, cgroups and sv, so the profile installs a
+# direct launcher for these jobs.
+case "$JOB" in media-webapp-server|dbus-session-chromium-app|chromium-adapter|chromium-app-input|chromium-app|dbus-session-chromium|chromium-input|chromium|dbus-session-chromium-fullscreen|chromium-fullscreen-input|chromium-fullscreen|dbus-session-chromium-odin|chromium-odin-input|chromium-odin)
+    [ -x /usr/local/bin/tesla-media-service ] || { echo "qtcar-service: this image has no media launcher (./tesla build-image)" >&2; exit 1; }
     exec /usr/local/bin/tesla-media-service "$JOB" "$@" ;;
 esac
 
@@ -67,6 +70,16 @@ as_user() {  # as_user <user[:groups]> <cmd...>
     if [ -n "$QCSVC_NOUSER" ] || [ "$(id -u)" != 0 ]; then exec "$@"; fi
     exec chpst -u "$u" "$@"
 }
+
+# The service menu's page server (Model 3 2023), as /etc/sv/service-ui/run minus the sandbox. It wants the
+# car's chassis type and its CAN broadcast address (bind_car_net.so: the loopback broadcast instead).
+if [ "$JOB" = service-ui ]; then
+    mkdir -p /var/etc; [ -s /var/etc/chassistype ] || echo Model3 >/var/etc/chassistype
+    echo "qtcar-service: service-ui (the service menu's pages on localhost:8000)" >&2
+    PRELOAD=; [ -f /usr/lib/bind_car_net.so ] && PRELOAD=/usr/lib/bind_car_net.so
+    cd /opt/odin   # its pages: ./service_ui/static
+    as_user service-ui:service-ui env -i PATH="$PATH" HOME=/ LC_ALL=C LD_PRELOAD="$PRELOAD" /opt/odin/service-ui
+fi
 
 if [ "$JOB" = valhalla ]; then
     # same as /etc/sv/valhalla/run: tiles in /opt/navigon/tm/<2-letter region>/valhalla,
@@ -97,12 +110,20 @@ if [ "$JOB" = audioweaver ]; then
     mkdir -p /var/log/audioweaver
     cd / || exit 1
     SCRIPT=/opt/audioweaver/$(audio-type --product).aws
+    # AWE_LAYOUT=rc (tesla's --audio-lite lean): the car's own reduced layout <product>-rc.aws
+    # (71 modules instead of 762: no EQ, limiters, upmix, telephone), a fifth of the CPU
+    if [ -n "$AWE_LAYOUT" ] && [ -f "/opt/audioweaver/$(audio-type --product)-$AWE_LAYOUT.aws" ]; then
+        SCRIPT=/opt/audioweaver/$(audio-type --product)-$AWE_LAYOUT.aws
+    elif [ -n "$AWE_LAYOUT" ]; then
+        echo "qtcar-service: no $AWE_LAYOUT layout for this firmware, using the full one" >&2
+    fi
     echo "qtcar-service: audioweaver $SCRIPT" >&2
     # its command servers (15001-15009) listen on all interfaces; the kit's shim keeps them on
     # loopback (the car's firewall isn't here, the chroot shares the PC's network)
     PRELOAD=; [ -f /usr/lib/bind_loopback.so ] && PRELOAD=/usr/lib/bind_loopback.so
     exec env -i PATH="$PATH" LD_LIBRARY_PATH=/opt/audioweaver LC_ALL=C ${PRELOAD:+LD_PRELOAD=$PRELOAD} \
         ALSA_CONFIG_PATH=/usr/share/alsa/alsa.conf:/etc/asound-awe.conf \
+        AWE_NO_CARD=nosuchcard \
         /opt/audioweaver/AWE_command_line_tesla -nocmd -norate "-script:$SCRIPT"
 fi
 if [ "$JOB" = audiod ]; then
@@ -124,6 +145,18 @@ if [ "$JOB" = audiod ]; then
             --pws-type=none --country=unknown --audio-non-blocking-rate=4 --log-phone-status-seconds=0 \
             --use-new-premium-amp-periph-init=0 --audio-reopen-unpumpable-devs=true \
             --audio-repump-can-init-devs=true --mlock-memory=true "$@"
+    fi
+    if ! grep -q -a audio-api /usr/bin/audiod; then
+        # The Model 3 2023: AudioWeaver standalone as in 2019, but audiod takes no --audio-api. Its
+        # "no-a2b" type leaves out the amplifier/microphone bus (no /dev/i2c-4 here; 2019 needs a
+        # binary patch for that). The rest as /etc/sv/audiod/run gives a production car.
+        mkdir -p /var/run/audiod /tmp/audiod/stream/persist
+        touch /var/lock/audio-stack.lock
+        as_user root env -i PATH="$PATH" HOME=/home/audiod LD_LIBRARY_PATH=/opt/audioweaver LC_ALL=C \
+            TPLUG_LOG_XRUN=1 DBUS_SYSTEM_BUS_ADDRESS=unix:path=/var/run/dbus/system_bus_socket \
+            /usr/bin/audiod --audio-type=no-a2b --audio-platform="$(audio-type -p 2>/dev/null)" \
+            --audio-non-blocking-rate=4 --log-phone-status-seconds=0 --use-new-premium-amp-periph-init=0 \
+            --audio-reopen-unpumpable-devs=true --mlock-memory=true $AUDIOD_ARGS "$@"
     fi
     # as root: its pump threads need real-time priority (4 ms periods). On the car minijail gives
     # the audiod user CAP_SYS_NICE; without it the output underran now and then (stutter).
@@ -176,8 +209,11 @@ if [ "$JOB" = btd ]; then
     done
     mkdir -p /var/lib/btd /var/run/btd
     cd /var/run/btd || exit 1
-    echo "qtcar-service: btd" >&2
-    exec /usr/bin/btd
+    # the 2023 Model 3 names the stack for the car's Broadcom chip, as its /etc/sv/btd/run does
+    stack=
+    grep -qs 'btd stack-lgit' /etc/sv/btd/run && stack=stack-lgit
+    echo "qtcar-service: btd $stack" >&2
+    exec /usr/bin/btd $stack
 fi
 
 # Wi-Fi (./tesla start --wifi): the car's stack on the PC's adapter, as /etc/sv/wpa_supplicant
@@ -215,7 +251,7 @@ fi
 # programs QtCar has the escalator start on its screen (videos, games)
 qtcar_env() {
     p=$(pidof QtCar | cut -d' ' -f1)
-    [ -n "$p" ] && tr '\0' '\n' <"/proc/$p/environ" 2>/dev/null | sed -n "s/^$1=//p"
+    [ -n "$p" ] && tr '\n\0' ' \n' <"/proc/$p/environ" 2>/dev/null | sed -n "s/^$1=//p"
 }
 
 # gl_env: QtCar's GL settings as VAR=value words. The Model 3's Mesa is in place (only software or
@@ -237,6 +273,110 @@ gl_env() {
         val=$(qtcar_env $v); [ -n "$val" ] && printf '%s=%s ' "$v" "$val"
     done
 }
+
+# The car picture and driving visualization of the 2023 Model 3: apviz (Godot with
+# libApVizGodot.so) renders offscreen and QtCar shows it. As /etc/sv/apviz/run minus sandbox and
+# cgroups; QtCar asks the escalator for start-apviz. --ip: where QtCar's VizServer is (the car's
+# CID address), else it looks for 192.168.90.100 and shows an empty scene.
+# apviz-assetgen: the same program renders the still pictures of the car (from above for tire pressure
+# and park assist, for charging, Wi-Fi, ...) into /home/godot/.Tesla/data/AssetGen/<car configuration>/
+# and exits. QtCar asks for them ("run-asset-gen") when the car's configuration has none yet.
+# The 2023 Model 3's external apps on QtCar's screen (/etc/sv/<job>/run with app-service.bash, minus the
+# sandbox): own Qt programs whose windows QtCar composites into its app view, started through the escalator
+# (start-tesla-owners-manual, start-tesla-beats). They get QtCar's environment (display, Mesa), their user
+# and groups (the car's /etc/sandbox.d/vars/<job>.vars), and a home with the car's settings.conf: without
+# it their data value listeners check the peer's security label and drop every connection.
+# external_app USER GROUPS BINARY [VAR=value...]
+external_app() {
+    u=$1 g=$2 bin=$3; shift 3
+    H=/home/$u
+    mkdir -p "$H/.Tesla/car" "$H/.Tesla/data" "$H/.cache" "$H/.config"
+    [ -e "$H/.Tesla/car/settings.conf" ] || ln -s /home/tesla/.Tesla/car/settings.conf "$H/.Tesla/car/settings.conf"
+    chown -hR "$u:$u" "$H" 2>/dev/null
+    p=$(pidof QtCar | cut -d' ' -f1)
+    [ -n "$p" ] || { echo "qtcar-service: $JOB: QtCar isn't running" >&2; exit 1; }
+    extra="$*"
+    # QtCar's environment minus its home, user, preloads and sudo's variables, as env arguments. A value can
+    # hold newlines (sudo's SUDO_COMMAND: ./tesla start's multi-line chroot command); they become spaces, else
+    # a line of it was taken for the program to run ("env: can't execute '  export QTCAR_DISPLAY ...'")
+    set --
+    while IFS= read -r v; do
+        case "$v" in HOME=*|USER=*|LOGNAME=*|PWD=*|MAIL=*|LD_PRELOAD=*|SUDO_*|'') ;; *) set -- "$@" "$v" ;; esac
+    done <<EOF
+$(tr '\n\0' ' \n' <"/proc/$p/environ")
+EOF
+    for v in $extra; do set -- "$@" "$v"; done
+    # QtCar's pixmap shim (GL on Xvfb) and, for a CEF app, no Chromium sandbox (cef_nosandbox_any.c)
+    PRELOAD=
+    for so in egl_media_pixmap_shim cef_nosandbox_any; do
+        [ -f /usr/lib/$so.so ] && PRELOAD=$PRELOAD${PRELOAD:+:}/usr/lib/$so.so
+    done
+    # the working directory as minijail sets it (TRAX finds its sound fonts relative to it)
+    cwd=$(sed -n "s/^declare -r -- MINIJAIL_CWD='\(.*\)'$/\1/p" "/etc/sandbox.d/vars/$JOB.vars" 2>/dev/null)
+    echo "qtcar-service: $JOB -> $bin in ${cwd:=/usr/tesla/UI/bin} on $(qtcar_env DISPLAY)" >&2
+    cd "$cwd" || exit 1
+    # Like runit on the car: such an app restarts itself when the car's configuration values change (it
+    # exits; on its first run they all count as changed), so start it again while QtCar runs. sv stop
+    # (TERM to this shell) stops the app too; five quick exits in a row end the job.
+    RUN="env -i"
+    [ -n "$QCSVC_NOUSER" ] || [ "$(id -u)" != 0 ] || RUN="chpst -u $u:$u:$g env -i"
+    child=
+    trap '[ -n "$child" ] && kill "$child" 2>/dev/null; exit 0' TERM INT
+    quick=0
+    while [ "$quick" -lt 5 ] && pidof QtCar >/dev/null; do
+        t0=$(date +%s)
+        $RUN "$@" LD_PRELOAD="$PRELOAD" HOME=$H USER=$u "$bin" -graphicssystem raster &
+        child=$!
+        wait "$child"; rc=$?; child=
+        echo "qtcar-service: $JOB exited ($rc)" >&2
+        if [ $(($(date +%s) - t0)) -lt 20 ]; then quick=$((quick + 1)); else quick=0; fi
+        sleep 1
+    done
+    exit 0
+}
+# The owner's manual (Controls > Service): a CEF app; its pages are a squashfs that ./tesla start mounts
+# (usr.tesla.UI.assets.web_content.manual.dirsquashed)
+if [ "$JOB" = owners-manual ]; then
+    [ -f /usr/tesla/UI/assets/web_content/manual/Owner_information.xml ] ||
+        echo "qtcar-service: owners-manual: the manual's pages are not mounted" >&2
+    external_app owners-manual dvaccess:input:video /usr/tesla/UI/standalone_apps/OwnersManual/OwnersManual
+fi
+# TRAX (Toybox): LMMS with SDL; its sound goes to the ALSA device "trax" (app_out_media in the image's
+# asound.conf), as /etc/sv/teslabeats/run sets it
+if [ "$JOB" = teslabeats ]; then
+    l=$(qtcar_env LD_LIBRARY_PATH)
+    external_app teslabeats games:input:video:audio /usr/tesla/UI/standalone_apps/TeslaBeats/TeslaBeats \
+        AUDIODEV=trax LIBGL_DRI3_DISABLE=true LD_LIBRARY_PATH="${l:+$l:}/usr/tesla/UI/lib:/usr/lib/lmms"
+fi
+
+if [ "$JOB" = apviz ] || [ "$JOB" = apviz-assetgen ]; then
+    # QtCar's display and GL settings: wait for it (./tesla start starts the services first)
+    for i in $(seq 60); do [ -n "$(pidof QtCar)" ] && break; sleep 0.5; done
+    DISP=${TESLA_MEDIA_DISPLAY:-$(qtcar_env DISPLAY)}; XAUTH=${TESLA_MEDIA_XAUTHORITY:-$(qtcar_env XAUTHORITY)}
+    # the shared settings.conf: without it its data value listeners checked the peers' AppArmor
+    # labels and dropped every connection (as the S/X cluster did)
+    mkdir -p /home/godot/.Tesla/car /home/godot/.Tesla/data/AssetGen
+    [ -e /home/godot/.Tesla/car/settings.conf ] || ln -s /home/tesla/.Tesla/car/settings.conf /home/godot/.Tesla/car/settings.conf
+    chown -hR godot:godot /home/godot 2>/dev/null
+    # assetgen without --offscreen, as on the car (its window is above the screen's edge). Its views ask
+    # for multisampling, which the kit's llvmpipe leaves empty (transparent pictures): without the extension
+    # Godot renders them plain.
+    MSAA= SHIM=
+    # its windows stay where the car has them on a desktop too
+    [ -e /usr/lib/viz_window_shim.so ] && SHIM=LD_PRELOAD=/usr/lib/viz_window_shim.so
+    if [ "$JOB" = apviz ]; then set -- --resolution 740x875 --glmsaa 0 --offscreen
+    else
+        set -- --window-title "Asset Gen" --resolution 256x256 --apviz-assetgen
+        MSAA=MESA_EXTENSION_OVERRIDE=-GL_EXT_framebuffer_multisample
+        # empty pictures of an interrupted run count as done for QtCar: only a complete set stays
+        for d in /home/godot/.Tesla/data/AssetGen/*/; do [ -d "$d" ] && [ ! -e "$d/success_sentinel" ] && rm -rf "$d"; done
+    fi
+    echo "qtcar-service: $JOB -> godot, libApVizGodot (DISPLAY ${DISP:-:1})" >&2
+    as_user godot:godot:video:input env -i PATH="$PATH" HOME=/home/godot DISPLAY="${DISP:-:1}" XAUTHORITY="$XAUTH" \
+        LC_ALL=C LD_LIBRARY_PATH=/usr/tesla/UI/lib:/usr/lib:/lib vblank_mode=0 $MSAA $SHIM $(gl_env) \
+        /usr/bin/godot --main-pack /usr/tesla/UI/assets/ap_visualization.zip \
+        --app /usr/tesla/UI/lib/libApVizGodot.so --audio-driver Dummy --video-driver GLES2 "$@" --ip 127.0.0.1
+fi
 
 # The games (Toybox -> Arcade), as /etc/sv/{mame,cobalt,cobalt-input}/run minus sandbox, AppArmor,
 # CPU pinning (game-mode.sh would also stop services such as valhalla). QtCar asks the escalator,
@@ -346,43 +486,74 @@ esac
 # The videos of fireplace / dog mode / HAL 9000 (as /etc/sv/<name>/run, minus the sandbox):
 # /usr/bin/tvideo as user tvideo. QtCar asks the escalator, which runs "sv start <name>"
 # (the kit's /sbin/sv wrapper sends that here). DISPLAY: QtCar's, not the car's :0.
+# video_place ARGS: tvideo's window name and place (-n, -x, -y; defaults: "tvideo" at 0,0) into
+# /tmp/video-windows/<name>, for ./tesla's game-windows.py: on a desktop (--native) the window manager
+# places the window itself, often behind QtCar; the car has none.
+video_place() {
+    vn=tvideo vx=0 vy=0
+    while [ $# -gt 0 ]; do
+        case "$1" in -n) vn=$2; shift ;; -x) vx=$2; shift ;; -y) vy=$2; shift ;; -c) vx=-1 ;; esac
+        shift
+    done
+    [ "$vx" = -1 ] && return
+    mkdir -p /tmp/video-windows && chmod 755 /tmp/video-windows && echo "$vx $vy" >"/tmp/video-windows/$vn"
+}
 case "$JOB" in fireplace|dog-mode|hal-9000|camp-mode|camp-mode-holiday)
     V=file:///usr/tesla/UI/assets/videos
     QTCAR_PID=$(pidof QtCar | cut -d' ' -f1)
-    if [ -f /etc/tvideo.env ]; then
-        # The 2026 S/X firmware: tvideo is a GStreamer player (GL sink); its jobs (/etc/sv/<name>/run)
-        # place the dog/camp mode windows for the portrait screen. No gst-register job here: the
+    if [ -f /etc/tvideo.env ] || grep -q GST_GL_PLATFORM /etc/sv/fireplace/run 2>/dev/null; then
+        # The S/X firmwares (/etc/tvideo.env) and the 2023 Model 3 (its fireplace job sets GST_GL_PLATFORM):
+        # tvideo is a GStreamer player (GL sink); its jobs (/etc/sv/<name>/run) place the dog/camp mode
+        # windows (S/X: portrait screen; Model 3: dog mode at 158,200, no -s scale option). Without this the
+        # 2023 Model 3 took the 2019 path below and romance mode / the fireplace stayed black. No gst-register job here: the
         # plugin registry is built in tvideo's home on the first start. GL as QtCar has it (gl_env).
         # The sink: without the car's VA-API, playbin took glimagesink, which opened its own
         # "OpenGL renderer" window instead of drawing into tvideo's; QtCar (window manager and
         # compositor here) parked that one offscreen at 1x1 and the view stayed at "loading".
         # ximagesink draws into tvideo's window.
-        SINK=GST_PLUGIN_FEATURE_RANK=ximagesink:MAX,glimagesink:NONE,vaapisink:NONE,xvimagesink:NONE
-        case "$JOB" in
-            fireplace) ARGS="-l -s 1.0 $V/fireplace.mp4" ;;
-            dog-mode) ARGS="-l -n dog-mode -x 200 -y 1100 -s 1.0 $V/dog-mode.mp4" ;;
-            *) ARGS="-l -n $JOB -x 0 -y 0 -s 1.0 $V/$JOB.mp4" ;;
-        esac
+        # The decoders: in software too. With the GPU (./tesla --native, /dev/dri for tvideo) playbin took
+        # VA-API's (vaapi*/va*), whose output ximagesink can't take: caps settled at 1x1, an empty window.
+        VADEC=vaapidecodebin,vaapih264dec,vaapih265dec,vaapimpeg2dec,vaapivp8dec,vaapivp9dec,vaapijpegdec,vaapipostproc
+        VADEC=$VADEC,vah264dec,vah265dec,vampeg2dec,vavp8dec,vavp9dec,vaav1dec,vapostproc
+        SINK=GST_PLUGIN_FEATURE_RANK=ximagesink:MAX,glimagesink:NONE,vaapisink:NONE,xvimagesink:NONE,$(echo "$VADEC" | sed 's/,/:NONE,/g'):NONE
+        if [ -f /etc/tvideo.env ]; then
+            case "$JOB" in
+                fireplace) ARGS="-l -s 1.0 $V/fireplace.mp4" ;;
+                dog-mode) ARGS="-l -n dog-mode -x 200 -y 1100 -s 1.0 $V/dog-mode.mp4" ;;
+                *) ARGS="-l -n $JOB -x 0 -y 0 -s 1.0 $V/$JOB.mp4" ;;
+            esac
+        else
+            case "$JOB" in
+                fireplace) ARGS="-l $V/fireplace.mp4" ;;
+                dog-mode) ARGS="-l -n dog-mode -x 158 -y 200 $V/dog-mode.mp4" ;;
+                *) ARGS="-l -n $JOB -x 0 -y 0 $V/$JOB.mp4" ;;
+            esac
+        fi
         DISP=${TESLA_MEDIA_DISPLAY:-$(qtcar_env DISPLAY)}
         XAUTH=${TESLA_MEDIA_XAUTHORITY:-$(qtcar_env XAUTHORITY)}
         GLENV=$(gl_env)
         mkdir -p /home/tvideo && chown -hR tvideo:tvideo /home/tvideo 2>/dev/null
         echo "qtcar-service: $JOB -> tvideo $ARGS (DISPLAY ${DISP:-:1})" >&2
+        # shellcheck disable=SC2086
+        video_place $ARGS
         as_user tvideo env -i PATH="$PATH" HOME=/home/tvideo DISPLAY="${DISP:-:1}" XAUTHORITY="$XAUTH" LC_ALL=C \
             $GLENV $SINK GST_GL_PLATFORM=egl GST_REGISTRY_1_0=/home/tvideo/gst-registry.bin \
             GST_PLUGIN_SYSTEM_PATH_1_0=/usr/lib/gstreamer-1.0 \
             GST_PLUGIN_PATH_1_0=/usr/lib/gstreamer-1.0:/usr/tesla/UI/lib/gst_plugin \
             /usr/bin/tvideo $ARGS
+        exit
     fi
     case "$JOB" in
         fireplace) ARGS="-l $V/fireplace.mp4" ;;
         dog-mode) ARGS="-l -n dog-mode -x 0 -y 0 $V/dog-mode.mp4" ;;
         hal-9000) ARGS="-l -n hal-9000 -c $V/hal-9000.mp4" ;;
     esac
-    DISP=$(tr '\0' '\n' <"/proc/$QTCAR_PID/environ" 2>/dev/null | sed -n 's/^DISPLAY=//p')
-    XAUTH=$(tr '\0' '\n' <"/proc/$QTCAR_PID/environ" 2>/dev/null | sed -n 's/^XAUTHORITY=//p')
+    DISP=$(tr '\n\0' ' \n' <"/proc/$QTCAR_PID/environ" 2>/dev/null | sed -n 's/^DISPLAY=//p')
+    XAUTH=$(tr '\n\0' ' \n' <"/proc/$QTCAR_PID/environ" 2>/dev/null | sed -n 's/^XAUTHORITY=//p')
     mkdir -p /home/tvideo && chown -hR tvideo:tvideo /home/tvideo 2>/dev/null
     echo "qtcar-service: $JOB -> tvideo $ARGS (DISPLAY ${DISP:-:1})" >&2
+    # shellcheck disable=SC2086
+    video_place $ARGS
     as_user tvideo env -i PATH="$PATH" HOME=/home/tvideo DISPLAY="${DISP:-:1}" XAUTHORITY="$XAUTH" LC_ALL=C \
         /usr/bin/tvideo $ARGS
     ;;
@@ -428,11 +599,11 @@ fi
 
 [ -n "$QCAPP" ] || { echo "qtcar-service: $JOB is not a QtCar service" >&2; exit 1; }
 
-# On the 2026 S/X image the firmware's QtCarBluetooth runit job enters a
+# On the newer firmware (S/X, Model 3 2023) the QtCarBluetooth runit job enters a
 # sandbox as qtbt. RunQtCar.vars leaves QCUSER at its default tesla, which
 # cannot own com.tesla.Bluetooth/Phone on the system bus. The chroot omits
 # that sandbox, so select the same service user and its IPC groups here.
-if [ "$JOB" = qtcar-bluetooth ] && [ "${UI_PLATFORM:-}" = SX ]; then
+if [ "$JOB" = qtcar-bluetooth ] && grep -qs 'policy user="qtbt"' /etc/dbus-1/system-local.conf; then
     QCUSER=qtbt
     QCGROUPS=:dvshm:qtbt:tesla:dvaccess:audio:infohealthd
 fi

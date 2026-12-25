@@ -80,7 +80,9 @@ flowchart LR
 
 ## The Model S/X (2026.8.3)
 
-The same pieces, with these differences (profile `mcu2-patchkit/profiles/2026.8.3-models/`):
+The same pieces, with these differences (profile `mcu2-patchkit/profiles/2026.8.3-models/`; the
+older 2025.20.6, `profiles/2025.20.6-models/`, uses its tables with its own patches, its own CAN
+database and libraries for glibc 2.35, and its escalator client frames requests differently):
 
 - **Two screens:** the center display (1200x1920) and the instrument cluster (1920x720,
   QtCarCluster, the car's `--ic --window 1.5`) are two screens of one Xvfb; the cluster has its own
@@ -174,7 +176,7 @@ Each run has a folder `logs/<date-time>/`:
 | `<service>.log` | output of each firmware service, with `tesla: <service> exited (N) ... [t=EPOCH]` on restarts |
 | `qtcar.log` | QtCar's output |
 | `syslog.log` | what the firmware services log through syslog (the chroot's `/dev/log` -> `/tmp/log`, `tools/syslog-sink.py`) |
-| `can.log`, `gps.log`, `audio.log`, `camera.log`, `touch.err`, `xvfb.log`, `x11vnc.log`, `game-windows.log`, `bt-bridge.log`, `bt-watch.log` | the host helpers |
+| `can.log`, `gps.log`, `audio.log`, `camera.log`, `touch.err`, `xvfb.log`, `x11vnc.log`, `game-windows.log`, `bt-bridge.log`, `bt-watch.log`, `input-nodes.log` | the host helpers |
 | `escalator-stub.log`, `cluster.log`, `xvfb-cluster.log`, `x11vnc-cluster.log`, `host-connectivity.log`, `media-touch.log`, `browser-touch.log`, `theater-touch.log`, `theater-control.log` | Model S/X: the escalator stub, the cluster, the Chromium helpers |
 | `events.log` | start, the services started, QtCar starts and exits (with the reason for its own restarts), stop |
 | `config` | the settings of the run and their source |

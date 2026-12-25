@@ -12,7 +12,8 @@
 <br/><br/>
 
 Runs the Tesla touchscreen UI (QtCar) of the **MCU2** on a Linux PC: the Model 3's (firmware
-2019.20.4.2) and the Model S/X's (2026.8.3, with its instrument cluster). The firmware runs in a
+2019.20.4.2) and the Model S/X's (2026.8.3, with its instrument cluster; the older 2025.20.6 is
+sandbox-tested). The firmware runs in a
 chroot, the screen is a virtual display you see and touch over VNC. Around it: fake vehicle
 data with a web panel, GPS (fixed, driving a route, or a real receiver), sound, a folder as USB
 music stick, a backup camera from any V4L2 source, and offline navigation.
@@ -57,7 +58,7 @@ music stick, a backup camera from any V4L2 source, and offline navigation.
 ```sh
 # once (details and Fedora: docs/setup.md)
 sudo apt install xvfb x11vnc x11-utils curl python3 e2fsprogs cargo krdc
-#   Fedora: sudo dnf install xorg-x11-server-Xvfb x11vnc xdpyinfo curl python3 e2fsprogs cargo krdc
+#   Fedora: sudo dnf install xorg-x11-server-Xvfb x11vnc xdpyinfo xwininfo curl python3 e2fsprogs cargo krdc
 (cd tesla-touch && cargo build --release)
 sudo cp tesla-touch/99-tesla-touch.rules /etc/udev/rules.d/ && sudo udevadm control --reload
 ./tesla build-image --fresh           # your firmware dump in mcu2-original/ -> mcu2.ext4
@@ -81,6 +82,7 @@ Touch: left click / drag = finger, mouse wheel = pinch zoom, right click = long 
 | Vehicle data: battery, gear, speed, doors, locks, charging, lights, tires, telltales; the UI's buttons work; a web panel to change it all; the car's color and wheels | `--vehicle` |
 | GPS: a position, a route to drive, or a real receiver | `--gps` |
 | BeamNG.drive drives the UI: gear, speed, steering, fuel as battery, lights, doors, position, also with the game on another PC (tested with a stand-in for the game so far) | `--beamng` |
+| A phone's GPS drives the UI: arrow and speed follow the phone, from its web page (nothing to install) or an Android/iOS app (sources only, untested) | `--phone` |
 | Sound: chimes, turn signals, media, volume | `--audio` |
 | Bluetooth with the car's own stack: pairing, phone, contacts, music from the phone | `--bluetooth` |
 | Wi-Fi with the car's own stack: QtCar's Wi-Fi settings find and join networks on the PC's adapter | `--wifi` |
@@ -106,6 +108,7 @@ and the car's sound through its own audio mixer. Details per feature: [docs/feat
 | [docs/features.md](docs/features.md) | each feature: what it needs, how it works, logs, limits |
 | [docs/how-it-works.md](docs/how-it-works.md) | architecture, patch kit, ports, run folders |
 | [docs/troubleshooting.md](docs/troubleshooting.md) | checks, log summaries, symptoms and fixes |
+| [docs/media-server.md](docs/media-server.md) | TuneIn in the 2023 Model 3's media app (`--media-server`) |
 | [docs/mitm.md](docs/mitm.md) | watching the car's HTTPS traffic (`--mitm-cert`, mitmproxy) |
 | [docs/development.md](docs/development.md) | the sudo-free sandbox, changing the kit, conventions |
 | [stick/README.md](stick/README.md) | the bootable USB stick: building, testing in qemu, using it |

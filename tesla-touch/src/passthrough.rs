@@ -48,7 +48,8 @@ impl Rotation {
 /// Where the UI sits on the panel: panel pixels -> UI pixels.
 #[derive(Clone, Copy, Debug)]
 pub struct Letterbox {
-    scale: f64,
+    scale_x: f64,
+    scale_y: f64,
     off_x: f64,
     off_y: f64,
 }
@@ -58,14 +59,25 @@ impl Letterbox {
     pub fn fit(ui_w: i32, ui_h: i32, panel_w: i32, panel_h: i32) -> Self {
         let scale = (panel_w as f64 / ui_w as f64).min(panel_h as f64 / ui_h as f64);
         Self {
-            scale,
+            scale_x: scale,
+            scale_y: scale,
             off_x: (panel_w as f64 - ui_w as f64 * scale) / 2.0,
             off_y: (panel_h as f64 - ui_h as f64 * scale) / 2.0,
         }
     }
 
+    /// The UI stretched over the whole panel, each axis on its own.
+    pub fn stretch(ui_w: i32, ui_h: i32, panel_w: i32, panel_h: i32) -> Self {
+        Self {
+            scale_x: panel_w as f64 / ui_w as f64,
+            scale_y: panel_h as f64 / ui_h as f64,
+            off_x: 0.0,
+            off_y: 0.0,
+        }
+    }
+
     fn to_ui(&self, px: f64, py: f64) -> (i32, i32) {
-        (((px - self.off_x) / self.scale).round() as i32, ((py - self.off_y) / self.scale).round() as i32)
+        (((px - self.off_x) / self.scale_x).round() as i32, ((py - self.off_y) / self.scale_y).round() as i32)
     }
 }
 
@@ -159,7 +171,7 @@ pub fn run(mut dev: Device, panel: (i32, i32), rotation: Rotation, lb: Letterbox
 
 #[cfg(test)]
 mod tests {
-    use super::Rotation;
+    use super::{Letterbox, Rotation};
 
     #[test]
     fn physical_corners_follow_output_rotation() {
@@ -170,5 +182,17 @@ mod tests {
         assert_eq!(Rotation::Right.to_output(0.0, 0.0, panel), (0.0, 1920.0));
         assert_eq!(Rotation::Right.to_output(1920.0, 1080.0, panel), (1080.0, 0.0));
         assert_eq!(Rotation::Inverted.to_output(0.0, 0.0, panel), (1920.0, 1080.0));
+    }
+
+    #[test]
+    fn fit_has_bars_stretch_fills_the_panel() {
+        // the 1920x1200 UI on a 1920x1080 panel
+        let fit = Letterbox::fit(1920, 1200, 1920, 1080);
+        assert_eq!(fit.to_ui(960.0, 540.0), (960, 600));
+        assert_eq!(fit.to_ui(96.0, 0.0), (0, 0));          // the bar is 96 px wide
+        let st = Letterbox::stretch(1920, 1200, 1920, 1080);
+        assert_eq!(st.to_ui(0.0, 0.0), (0, 0));
+        assert_eq!(st.to_ui(1920.0, 1080.0), (1920, 1200));
+        assert_eq!(st.to_ui(960.0, 540.0), (960, 600));
     }
 }

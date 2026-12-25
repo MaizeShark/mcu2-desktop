@@ -12,7 +12,7 @@
 | `./tesla config` | the settings a start would use and where each comes from | no |
 | `./tesla services` | the firmware services that can be added with `--services` | no |
 | `./tesla audio-tuning [T]` | Model 3 with `--audio`: switch the sound tuning while it runs (`flat`, `cabin`, `car`; see [features.md](features.md#sound)) | no |
-| `./tesla build-image` | updates the image (kit + maps); `--check`, `--fresh`, `--maps REGION`, `--sandbox` | yes |
+| `./tesla build-image` | updates the image (kit + maps); `--check`, `--fresh`, `--maps REGION`, `--voices FILE`, `--profile-picture FILE`, `--sandbox` | yes |
 | `./tesla build-stick` | a disk image for a bootable USB stick that starts QtCar ([stick/README.md](../stick/README.md)) | no (podman) |
 | `./tesla help` | the list of commands | no |
 
@@ -25,6 +25,7 @@
 ./tesla start --vehicle                          # + a parked car, web panel
 ./tesla start --vehicle --gps 37.4419,-122.1430  # + standing in Palo Alto
 ./tesla start --beamng                           # the car in BeamNG.drive
+./tesla start --phone                            # the car follows a phone's GPS (./tesla phone: link, QR code)
 ./tesla start --vehicle --gps "--pos 37.4419,-122.1430 --to 37.4275,-122.1697 --speedup 2"
 ./tesla start --audio --music ~/Music            # sound, a USB stick with music
 ./tesla start --camera /dev/video10              # backup camera (shown in R)
@@ -61,6 +62,7 @@ down from the top handle to return to Theater. See
 [features.md](features.md#model-sx-theater-202683) for the tile-by-tile results.
 
 On native displays, the media touch bridge is also needed for taps in TuneIn's lower web area.
+Browser and Theater touches need `xwininfo` on the PC (`./tesla check` warns).
 If Browser or a music source does not respond, check `logs/latest/browser-touch.log` or
 `logs/latest/media-touch.log` along with the corresponding Chromium service log. Native Browser
 and its on-screen keyboard were tested on the T480. VNC rendering can remain slow with software graphics even when
@@ -103,15 +105,20 @@ file: one per image/firmware, with `IMAGE`, `DUMP` and `SANDBOX_ROOT`.
 | `--performance P` | `VEHICLE_PERFORMANCE=` | Model 3: Base Performance Ludicrous BasePlus; Model S/X: Standard Ludicrous |
 | `--beamng` / `--no-beamng` | `BEAMNG=` | the UI shows the car in BeamNG.drive (see [features.md](features.md#beamngdrive)); `./tesla beamng-mod` installs the game's part |
 | `--beamng-bind ADDR` | `BEAMNG_BIND=` | where the game's packets arrive (`127.0.0.1`; `0.0.0.0`: the game on another PC) |
+| `--phone` / `--no-phone` | `PHONE=` | the UI follows a phone's position and speed over Wi-Fi: its web page or an app (implies `--vehicle`); `./tesla phone` shows the pairing link and QR code (see [phone.md](phone.md)) |
+| `--phone-bind ADDR` | `PHONE_BIND=auto`, `PHONE_ARGS=` | where the phone connects: `auto` = this PC's LAN address, `127.0.0.1` for a cable (`adb reverse`), `0.0.0.0` every interface (implies `--phone`); `PHONE_ARGS` = more `phone-bridge.py` options (`--units kmh`, `--battery`, `--max-accuracy 50`) |
 | `--gps SPEC` / `--no-gps` | `GPS=` | `LAT,LON`, or `tesla-gps.py` options (see [features.md](features.md#gps)) |
 | | `TIMEZONE=auto` | the car's clock: a time zone such as `Europe/Berlin`; auto = this PC's (the car looks it up online, which can't work here) |
 | `--audio` / `--no-audio` | `AUDIO=0` | sound |
 | | `AUDIO_REMIX=...` | which amplifier channels go left/right (`sox remix` syntax; Model S/X: 16 channels, amp M then amp S) |
 | `--audio-tuning T` | `AUDIO_TUNING=flat` | Model 3: `flat` (the source's sound), `cabin` (the car's speaker EQ), `car` (also the car's speaker delays: hollow on PC speakers); see [features.md](features.md#sound) |
+| `--audio-lite L` | `AUDIO_LITE=off` | Model 3 2023: `on` / `full` lighten AudioWeaver's DSP (about -27 % / -50 % CPU), `lean` swaps in the car's own reduced layout (about -78 %), when the sound has holes on a slow or power-limited PC; see [troubleshooting.md](troubleshooting.md) |
 | `--bluetooth` / `--no-bluetooth` | `BLUETOOTH=0`, `BT_ADAPTER=hci0` | the car's Bluetooth on this PC's adapter (BlueZ is stopped while it runs); `BLUETOOTH=auto`: on when the adapter exists |
 | `--wifi` / `--no-wifi` | `WIFI=0`, `WIFI_ADAPTER=auto` | the car's Wi-Fi (wpa_supplicant, connman, QtCarConnMan) on this PC's adapter: QtCar's Wi-Fi settings connect the PC; NetworkManager lets go of the adapter while it runs; `auto`: when there's an adapter (the stick) |
 | `--dns "SERVERS"` / `--dns host` | `DNS=host` | the chroot's DNS servers: `host` = this PC's, followed when it changes networks; or addresses like `"1.1.1.1 9.9.9.9"`; see [features.md](features.md#dns) |
 | `--cellular` / `--no-cellular` | `CELLULAR=0` | this PC's modem (ModemManager + NetworkManager connect it) as the car's LTE: while the PC is online over it, the cell icon, network type, bars and operator; `auto`: when there is a modem (the stick); see [features.md](features.md#cellular) |
+| `--media-server` / `--no-media-server` | `MEDIA_SERVER=` | Model 3 2023: TuneIn in the media app through a local stand-in for Tesla's media server; see [media-server.md](media-server.md) |
+| `--debug` / `--no-debug` | `DEBUG=`, `DEBUG_INTERVAL=5` | the PC's load every few seconds in the run's `stats.log` (CPU, waiting for CPU/disk, clock, temperature, memory, GPU, busiest programs); `./tesla logs` sums it up |
 | `--mitm-cert FILE` / `--no-mitm-cert` | `MITM_CERT=` | a CA certificate the car trusts during the run, an intercepting proxy's (mitmproxy: `~/.mitmproxy/mitmproxy-ca-cert.pem`); the image isn't changed; see [mitm.md](mitm.md) |
 | `--music DIR` / `--no-music` | `MUSIC=` | a folder as USB stick |
 | `--camera DEV` / `--no-camera` | `CAMERA=` | backup camera source; `auto`: the first webcam (UVC, not an IR camera), decided at each start |
@@ -162,7 +169,8 @@ pointing at it): QtCar opens fullscreen on the real screen, no Xvfb, VNC or view
 
 - **Scaling:** the UI is 1920x1200 like the car's screen. On a panel with another size the X
   screen is set to 1920x1200 and scaled to fit (`xrandr --transform`), with black bars; the
-  original setting comes back when it stops.
+  original setting comes back when it stops. `--native-scale stretch` (`NATIVE_SCALE=stretch`) fills
+  the whole panel instead (the proportions change), and the touchscreen follows.
 - **Rotation:** `--rotate right` (`90`) or `--rotate left` (`270`) turns the panel portrait and
   remaps touch. This is especially useful for the Model S/X 1200x1920 UI on a landscape laptop:
   physically turn the laptop the same way. `--rotate inverted` (`180`) is also available. The
@@ -178,7 +186,9 @@ pointing at it): QtCar opens fullscreen on the real screen, no Xvfb, VNC or view
 - **GPU:** with an Intel GPU, OpenGL runs on it (`GPU=auto`; `--no-gpu` for software). The kit
   installs Mesa 18.0.5's `i965` driver (the firmware's own is Mesa 11.2 from 2016 and doesn't know
   newer Intel GPUs, but only up to about the 8th/9th generation: Mesa 18's i965 doesn't know the
-  newer Xe GPUs); `/dev/dri` is bound into the chroot. AMD GPUs: `--gpu` (`GPU=on`) tries Mesa
+  newer Xe GPUs); `/dev/dri` is bound into the chroot, and the chroot's users that draw (QtCar, the
+  arcade, TRAX, the owner's manual, the videos, the car picture: `GPU_UIDS` in `tools/common.sh`) get
+  access to it for the run (TRAX without it: "Could not find a suitable EGL configuration", a crash). AMD GPUs: `--gpu` (`GPU=on`) tries Mesa
   18's radeonsi (GCN up to Vega/Raven, not RDNA) or r600 (TeraScale: HD 2000-6000). r600 worked
   on a Radeon HD 6670; radeonsi is untested, so AMD isn't the default. The screen has to be on that GPU (the X server runs on it); with several
   GPUs the first Intel or AMD one is used. With an NVIDIA card as the X server's primary GPU
@@ -210,7 +220,7 @@ With `--vehicle`: **http://localhost:8099/**. Tabs: **Car**, **Arcade**, **CAN s
 - **Car:**
   - **What QtCar sees:** live values (gear, speed, odometer, battery, doors, lock, charging,
     lights, telltales, tire pressures, ...), read from the vehicle service every 2 s.
-  - **Presets:** parked, drive, stop, charging, charge-complete, unplugged, doors-open/-closed,
+  - **Presets:** parked, drive, stop, charging, supercharging (Model 3 2023), charge-complete, unplugged, doors-open/-closed,
     locked/unlocked, lights-on/-off; the Model 3 also tires-ok, tire-low, winter, summer, rail-off;
     the Model S/X also charge-stopped.
   - **Controls:** gear, speed, battery, the driver in the car or gone (Model S/X: standby or the
@@ -251,7 +261,8 @@ left.
 
 ## The Model S/X firmware
 
-The second firmware, the Model S/X MCU2's 2026.8.3, runs with its own config file (its dump and
+The second firmware, the Model S/X MCU2's 2026.8.3 (or the older 2025.20.6, `tesla-s2025.conf`, not
+yet tried in a real start), runs with its own config file (its dump and
 image: [setup.md](setup.md#3-the-image)): `./tesla --config tesla-s.conf
 start` shows the portrait center display (1200x1920) on VNC port 5900 and the instrument cluster
 (1920x720) on port 5901; `--native` shows the center display on this PC's screen, scaled to fit,

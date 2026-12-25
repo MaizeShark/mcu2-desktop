@@ -32,7 +32,7 @@ pkg_install() {
                 case "$p" in
                     x11-xserver-utils) out+=(xrandr) ;;
                     xauth) out+=(xorg-x11-xauth) ;;
-                    x11-utils) out+=(xdpyinfo) ;;
+                    x11-utils) out+=(xdpyinfo xwininfo) ;;
                     xvfb) out+=(xorg-x11-server-Xvfb) ;;
                     pipewire-bin) out+=(pipewire-utils) ;;
                     dmsetup) out+=(device-mapper) ;;
@@ -56,20 +56,31 @@ pkg_install() {
 BEAMNG_PORT=4444 BEAMNG_ANCHOR=37.4419,-122.1430
 # this PC's address in the network, for the game on another PC
 beamng_lan_address() { case "$BEAMNG_BIND" in 0.0.0.0|"") hostname -I 2>/dev/null | awk '{print $1}' ;; *) echo "$BEAMNG_BIND" ;; esac; }
-CONF_VARS=(VEHICLE VEHICLE_COLOR VEHICLE_WHEELS VEHICLE_PERFORMANCE GPS AUDIO AUDIO_REMIX AUDIO_TUNING MUSIC
+# the phone's position (phone/phone-bridge.py): the port the phone connects to (TCP, HTTPS)
+PHONE_PORT=4455 PHONE_SEED=37.4419,-122.1430
+# the address the phone connects to: PHONE_BIND, auto = this PC's address on the route to the internet
+phone_address() { python3 phone/phone-bridge.py --print-address --listen "$PHONE_BIND:$PHONE_PORT" 2>/dev/null; }
+CONF_VARS=(VEHICLE VEHICLE_COLOR VEHICLE_WHEELS VEHICLE_PERFORMANCE GPS AUDIO AUDIO_REMIX AUDIO_TUNING AUDIO_LITE MUSIC
            CAMERA CAMERA_DEV CAMERA_SIZE NAV SERVICES SIZE VIEWER REMOTE VNC_PORT PANEL_PORT RESTART
-           IMAGE IMAGE_RAM CHROOT DUMP SANDBOX_ROOT SCREEN NATIVE_DISPLAY NATIVE_OUTPUT ROTATE TOUCH_DEVICE QTCAR_ARGS GPU CURSOR BLUETOOTH BT_ADAPTER WIFI WIFI_ADAPTER CELLULAR DNS TIMEZONE MITM_CERT VOICE VOICE_MODEL BEAMNG BEAMNG_BIND)
-PATH_VARS=" MUSIC IMAGE CHROOT DUMP SANDBOX_ROOT MITM_CERT "    # relative paths: to the caller's directory (env, command line)
+           IMAGE IMAGE_RAM CHROOT DUMP SANDBOX_ROOT SCREEN NATIVE_DISPLAY NATIVE_OUTPUT ROTATE TOUCH_DEVICE QTCAR_ARGS GPU CURSOR BLUETOOTH BT_ADAPTER WIFI WIFI_ADAPTER CELLULAR DNS TIMEZONE MITM_CERT VOICE VOICE_MODEL BEAMNG BEAMNG_BIND PHONE PHONE_BIND PHONE_ARGS MEDIA_SERVER DEBUG DEBUG_INTERVAL
+           NAV_VOICES NAV_VOICE_LANGS NATIVE_SCALE PROFILE_PICTURE)
+# the chroot's users that draw with OpenGL (--native on the GPU gets them /dev/dri): QtCar (tesla 1111), the
+# arcade (cobalt 1226, mame 1980), the 2023 Model 3's own apps (teslabeats 1229 = TRAX, owners-manual 3292,
+# release-notes 3291, tutorial 3505), the videos (tvideo 1225), the car picture (godot 1234)
+GPU_UIDS="1111 1226 1980 1229 3292 3291 3505 1225 1234"
+PATH_VARS=" MUSIC IMAGE CHROOT DUMP SANDBOX_ROOT MITM_CERT NAV_VOICES "    # relative paths: to the caller's directory (env, command line)
 declare -A CONF_SRC
 
 set_defaults() {
     VEHICLE=0 VEHICLE_COLOR="" VEHICLE_WHEELS="" VEHICLE_PERFORMANCE="" GPS=""
-    AUDIO=0 AUDIO_REMIX="1v0.5,4v0.5,5v0.5,7v0.5 1v0.5,2v0.5,6v0.5,8v0.5" AUDIO_TUNING=flat
+    AUDIO=0 AUDIO_REMIX="1v0.5,4v0.5,5v0.5,7v0.5 1v0.5,2v0.5,6v0.5,8v0.5" AUDIO_TUNING=flat AUDIO_LITE=off
     MUSIC="" CAMERA="" CAMERA_DEV=/dev/video32 CAMERA_SIZE=1280x960 NAV=1 SERVICES=""
     SIZE=1920x1200 VIEWER="" REMOTE=0 VNC_PORT=5900 PANEL_PORT=8099 RESTART=1
     IMAGE=./mcu2.ext4 IMAGE_RAM=auto CHROOT=./chroot DUMP=./mcu2-original SANDBOX_ROOT=./sandbox/rootfs
     SCREEN=vnc NATIVE_DISPLAY=:0 NATIVE_OUTPUT=auto ROTATE=normal TOUCH_DEVICE=auto QTCAR_ARGS="" GPU=auto CURSOR=auto BLUETOOTH=0 BT_ADAPTER=hci0
     WIFI=0 WIFI_ADAPTER=auto CELLULAR=0 DNS=host TIMEZONE=auto MITM_CERT="" VOICE=0 VOICE_MODEL=auto BEAMNG=0 BEAMNG_BIND=127.0.0.1
+    PHONE=0 PHONE_BIND=auto PHONE_ARGS="" MEDIA_SERVER=0 DEBUG=0 DEBUG_INTERVAL=5
+    NAV_VOICES="" NAV_VOICE_LANGS="" NATIVE_SCALE=fit PROFILE_PICTURE=""
 }
 
 # abspath <path> <base dir>: ~ and relative paths resolved against the base dir
@@ -127,6 +138,13 @@ load_config() {
     done
     [ "${CONF_SRC[MUSIC]}" = "${CONF_FILE##*/}" ] && MUSIC=$(abspath "$MUSIC" "$TESLA_DIR")
     [ "${CONF_SRC[MITM_CERT]}" = "${CONF_FILE##*/}" ] && MITM_CERT=$(abspath "$MITM_CERT" "$TESLA_DIR")
+    # a picture file, or "default" (the car's own picture back)
+    if [ "$PROFILE_PICTURE" != default ]; then
+        case "${CONF_SRC[PROFILE_PICTURE]}" in
+            environment) PROFILE_PICTURE=$(abspath "$PROFILE_PICTURE" "$CALLER_PWD") ;;
+            "${CONF_FILE##*/}") PROFILE_PICTURE=$(abspath "$PROFILE_PICTURE" "$TESLA_DIR") ;;
+        esac
+    fi
     return 0
 }
 
@@ -338,11 +356,13 @@ teardown() {
     done
     for f in $touch_acl; do
         sudo setfacl -x u:1111 "$f" 2>/dev/null
-        case "$f" in /dev/dri/*) sudo setfacl -x u:1226 "$f"; sudo setfacl -x u:1980 "$f" ;; esac 2>/dev/null
+        case "$f" in /dev/dri/*) for u in $GPU_UIDS; do sudo setfacl -x "u:$u" "$f"; done ;; esac 2>/dev/null
     done
     if [ -n "$native_display" ]; then
         sudo rm -f /run/tesla-native
         DISPLAY=$native_display xset s default +dpms 2>/dev/null
+        grep -qs '^XFWM_COMPOSITING=1' "$dir/state" &&
+            DISPLAY=$native_display xfconf-query -c xfwm4 -p /general/use_compositing -s true 2>/dev/null
         local restore
         restore=$(sed -n 's/^NATIVE_RESTORE=//p' "$dir/state" 2>/dev/null)
         if [ -n "$restore" ] && ! restore_native_layout "$native_display" "$restore"; then
@@ -362,6 +382,9 @@ teardown() {
     # from matching the command line of pkill's own sudo.
     pkill -f 'arecord -q -D hw:CARD=model[3]' 2>/dev/null
     pkill -f 'arecord -q -D hw:CARD=virtua[l]' 2>/dev/null
+    # the microphone's (--voice): a leftover holds loopback subdevice 2, and every later run's
+    # microphone got "device busy"; pw-record and sox before it end with the pipe
+    pkill -f 'aplay -q -D hw:CARD=model[3]' 2>/dev/null
     pkill -f 'ffmpeg -nostdin -loglevel warning -f v4l[2]' 2>/dev/null
     sudo pkill -f -- "--bind $CHROOT/dev/input/touc[h]" 2>/dev/null
     sleep 1
@@ -446,25 +469,39 @@ profile_info() {
 image_profile() {
     local p
     p=$(kit_stamp 2>/dev/null | sed -n 's/^profile=//p')
+    # no stamp (an image with an unreplayed journal after a power loss reads as empty until it was
+    # mounted once; very old images): the firmware dump says which profile this config is for, so
+    # a 2023 config doesn't fall back to the 2019 profile (and extract a CAN database nobody needs)
+    if [ -z "$p" ] && [ -d "$DUMP" ]; then
+        p=$(python3 "$KIT" "$DUMP" --detect 2>/dev/null | head -1)
+    fi
     echo "${p:-2019.20.4.2-model3}"
 }
-# profile_value PROFILE KEY: car, center, cluster, mit_shm, maps, services of a profile (mcu2_patch.py --info)
+# profile_value PROFILE KEY: car, can_db, center, cluster, mit_shm, maps, audio, voice, voice_grpc, host_link, services of a profile
+# (mcu2_patch.py --info)
 profile_value() {
     python3 "$KIT" --info --profile "$1" 2>/dev/null | sed -n "s/^$2=//p"
 }
+# is_sx: the image is a Model S/X firmware (any version); PROFILE as start.sh sets it
+is_sx() {
+    [ "$(profile_value "${PROFILE:-$(image_profile)}" car)" = models ]
+}
 # can_db [PROFILE]: the CAN signal database for the image's car type (vehicle/work/, made by
-# extract-can-db.py; the Model 3's has the old name can-db.json)
+# extract-can-db.py; the Model 3's has the old name can-db.json). A profile's can_db key: its own
+# file, when messages differ from the other firmware of that car.
 can_db() {
-    local car
-    car=$(profile_value "${1:-${PROFILE:-$(image_profile)}}" car)
+    local car profile=${1:-${PROFILE:-$(image_profile)}}
+    car=$(profile_value "$profile" can_db)
+    [ -n "$car" ] || car=$(profile_value "$profile" car)
     if [ -z "$car" ] || [ "$car" = model3 ]; then echo vehicle/work/can-db.json; else echo "vehicle/work/can-db-$car.json"; fi
 }
 # look_choices color|wheels|performance: the names --color/--wheels/--performance take for this
 # image's car, in the order of their values ("-" = unused). Model 3: the simulator's SIM_* labels.
+# The Model 3 2023 has no simulator: the same names, whose values are GTW_*'s.
 # Model S/X 2026: libQtCarVAPI's names for GTW_exteriorColorCode, GTW_wheelType (without the
 # Model X's 20" and 22" wheels: the S has no pictures of them) and GTW_performanceAddOn.
 look_choices() {
-    if [ "$(can_db)" = vehicle/work/can-db.json ]; then
+    if ! is_sx; then
         case $1 in
             color) echo RedMulticoat SolidBlack SilverMetallic MidnightSilver - DeepBlue PearlWhite ;;
             wheels) echo Pinwheel18 Stiletto19 Stiletto20 Stiletto20Staggered Gemini19Square Gemini19Staggered ;;
@@ -607,6 +644,7 @@ restore_bluetooth() {
     local bt=$1 usbport=${2:-} drv i
     sudo pkill -f "bluetooth/hci-bridge.p[y]" 2>/dev/null
     for i in $(seq 20); do pgrep -f "bluetooth/hci-bridge.p[y]" >/dev/null || break; sleep 0.2; done
+    sudo systemctl unmask --runtime bluetooth 2>/dev/null     # masked for the run (start_bluetooth)
     sudo systemctl start bluetooth 2>/dev/null
     for i in $(seq 6); do hciconfig "$bt" 2>/dev/null | grep -q "UP RUNNING" && break; sudo hciconfig "$bt" up 2>/dev/null; sleep 0.5; done
     if ! hciconfig "$bt" 2>/dev/null | grep -q "UP RUNNING"; then

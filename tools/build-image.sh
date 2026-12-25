@@ -15,6 +15,11 @@ only what's missing) and installs the offline maps built by navigation/build-til
   --size SIZE      size of a --fresh image (default 6G)
   --maps REGION    install these maps (navigation/work/tiles-REGION), e.g. US or EU
   --no-maps        leave the maps alone
+  --voices FILE    install the navigation voices from this Tesla map package (NAV_VOICES in
+                   tesla.conf; NAV_VOICE_LANGS picks languages, e.g. "enu"; default all)
+  --profile-picture FILE
+                   the driver profile picture in the top bar (PROFILE_PICTURE in tesla.conf; any
+                   picture, made round and 40x40; "default" puts the car's own back)
   --sandbox        update $SANDBOX_ROOT instead (no sudo; for ./sandbox.sh)
   -- ...           options for mcu2_patch.py, e.g. -- --skip cef --vin 5YJ3...
 
@@ -50,6 +55,36 @@ pick_maps() {
     warn "maps for several regions built (${regions[*]}); pick one: --maps REGION" >&2
 }
 
+# install_profile_picture ROOT SUDO: PROFILE_PICTURE as the local profile's picture (what the car
+# shows without a Tesla account; tools/profile-picture.py), or "default": the car's own back. The
+# firmware's picture is kept next to it as .orig.
+install_profile_picture() {
+    local root=$1 sudo=$2 tmp="" m f ok=0
+    step "Profile picture"
+    for m in day night; do
+        f=$root/usr/tesla/UI/assets/$m/profile/local_profile_pic.png
+        [ -f "$f" ] || continue
+        if [ "$PROFILE_PICTURE" = default ]; then
+            [ -f "$f.orig" ] && $sudo mv -f "$f.orig" "$f" && ok=1
+            continue
+        fi
+        if [ -z "$tmp" ]; then
+            tmp=$(mktemp --suffix .png) || return
+            python3 tools/profile-picture.py "$PROFILE_PICTURE" "$tmp" || { command rm -f "$tmp"; warn "the profile picture was not installed"; return; }
+        fi
+        [ -f "$f.orig" ] || $sudo cp -p "$f" "$f.orig"
+        $sudo install -m 644 "$tmp" "$f" && ok=1
+    done
+    [ -n "$tmp" ] && command rm -f "$tmp"
+    if [ "$PROFILE_PICTURE" = default ]; then
+        info "$( [ $ok = 1 ] && echo "the car's own picture is back" || echo "the car's own picture (unchanged)")"
+    elif [ $ok = 1 ]; then
+        info "installed: $(basename "$PROFILE_PICTURE")"
+    else
+        info "this firmware has no local profile picture"
+    fi
+}
+
 # update_root ROOT SUDO: kit + maps into a mounted rootfs
 update_root() {
     local root=$1 sudo=$2 region kit_rc
@@ -59,6 +94,13 @@ update_root() {
     # the kit's download/build cache stays the user's (else a later --sandbox can't add to it)
     [ -z "$sudo" ] || sudo chown -R "$(id -u):$(id -g)" "$TESLA_DIR/mcu2-patchkit/payload" 2>/dev/null
     [ "$kit_rc" = 0 ] || die "the patch kit reported errors (above)"
+    if [ -n "$NAV_VOICES" ]; then
+        step "Navigation voices"
+        # shellcheck disable=SC2086
+        $sudo navigation/install-voices.sh "$root" "$NAV_VOICES" $NAV_VOICE_LANGS | sed 's/^/    /'
+        [ "${PIPESTATUS[0]}" = 0 ] || warn "the voices were not installed (above)"
+    fi
+    [ -n "$PROFILE_PICTURE" ] && install_profile_picture "$root" "$sudo"
     [ "$MAPS" = none ] && return
     step "Maps"
     if [ "$(profile_info "$root" maps)" != true ]; then
@@ -154,6 +196,11 @@ cmd_build_image() {
             --size) SIZE_NEW=${2:?--size needs a value}; shift ;;
             --maps) MAPS=${2:?--maps needs a region}; shift ;;
             --no-maps) MAPS=none ;;
+            --voices) NAV_VOICES=$(realpath "${2:?--voices needs a map package}"); shift ;;
+            --profile-picture)
+                PROFILE_PICTURE=${2:?--profile-picture needs a picture or "default"}
+                [ "$PROFILE_PICTURE" = default ] || PROFILE_PICTURE=$(abspath "$PROFILE_PICTURE" "$CALLER_PWD")
+                shift ;;
             --) shift; KIT_ARGS=("$@"); break ;;
             -h|--help) build_usage; return 0 ;;
             *) die "unknown option: $1 (./tesla build-image --help)" ;;

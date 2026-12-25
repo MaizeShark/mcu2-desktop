@@ -16,10 +16,10 @@ import sys
 HERE = os.path.dirname(os.path.abspath(__file__))
 LOGS = os.path.join(os.path.dirname(HERE), "logs")
 # logs of the host-side helpers; every other *.log in a run is a firmware service
-HELPER_LOGS = {"qtcar", "can", "gps", "audio", "audio-browser", "camera", "x11vnc", "xvfb",
+HELPER_LOGS = {"qtcar", "stats", "can", "gps", "audio", "audio-browser", "camera", "x11vnc", "xvfb",
                "x11vnc-cluster", "xvfb-cluster", "events", "can-db", "audio-clock",
-               "bt-bridge", "browser-touch", "media-touch", "theater-touch", "theater-control",
-               "host-connectivity", "beamng", "awe-tune",
+               "bt-bridge", "input-nodes", "browser-touch", "media-touch", "theater-touch", "theater-control",
+               "host-connectivity", "beamng", "phone", "awe-tune",
                "game-windows", "cluster", "speech-state", "syslog"}
 # service restart lines of the loops in ./tesla start (and start_all.sh before it)
 EXIT_RE = re.compile(r"^(?:tesla|start_all): (\S+) exited \((\d+)\).*?(?:\[t=(\d+)\])?$")
@@ -29,7 +29,8 @@ PROBLEMS = [
     (r"Traceback \(most recent call last\)", "Python error (traceback)"),
     (r"Cannot open ring buffer shared memory", "audio: tplug shared memory not writable"),
     (r"Cannot unlink semaphore", "audio: stale tplug semaphore"),
-    (r"Segmentation fault|core dumped", "crashed (segmentation fault)"),
+    (r"Segmentation fault", "crashed (segmentation fault)"),
+    (r"(Bad system call|Aborted|Illegal instruction|Bus error)\b.*core dumped", "a program crashed (core dumped)"),
     (r"no map tiles in", "no map tiles"),
     (r"Address already in use", "address already in use"),
 ]
@@ -217,7 +218,7 @@ class Summary:
         names, restarts = [], {}
         for path in sorted(glob.glob(os.path.join(self.run, "*.log"))):
             name = os.path.basename(path)[:-4]
-            if name in HELPER_LOGS:
+            if name in HELPER_LOGS or name.startswith("sv-"):    # sv-*: jobs QtCar started on demand
                 continue
             names.append(name)
             lines = read(path).rstrip("\n").splitlines()
@@ -248,6 +249,10 @@ class Summary:
         self.add("Services", f"{len(names)}; restarted: " + "; ".join(parts), "warn")
 
     def kernel(self):
+        # the kernel log is this machine's: for a run copied from another PC it would show this one's crashes
+        if os.path.dirname(os.path.realpath(self.run)) != os.path.realpath(LOGS):
+            self.add("Kernel", "not checked (run from another machine: its journalctl -k isn't here)", "ok")
+            return
         since = datetime.datetime.fromtimestamp(self.start - 5).strftime("%Y-%m-%d %H:%M:%S")
         until = datetime.datetime.fromtimestamp(self.stop + 5).strftime("%Y-%m-%d %H:%M:%S")
         try:
@@ -280,6 +285,74 @@ class Summary:
             self.add("Kernel", text, "warn" if all(k.endswith("(while stopping)") for k in crashes) else "bad")
         else:
             self.add("Kernel", "no segfaults", "ok")
+
+    def load(self):
+        """--debug's stats.log (tools/sysstats.py): the PC's load over the run, and when it was worst"""
+        rows = []
+        for line in read(os.path.join(self.run, "stats.log")).splitlines():
+            if line.startswith("#") or " " not in line:
+                continue
+            t, rest = line.split(" ", 1)
+            kv = dict(x.split("=", 1) for x in rest.split() if "=" in x)
+            rows.append((t, kv))
+        if not rows:
+            return
+
+        def num(kv, k):
+            try:
+                return float(kv[k].split("(")[0])
+            except (KeyError, ValueError):
+                return None
+
+        def col(k):
+            return [(t, v) for t, kv in rows if (v := num(kv, k)) is not None]
+
+        def avg_max(k):
+            v = [x for _, x in col(k)]
+            return (sum(v) / len(v), max(v)) if v else (None, None)
+        cpu, cpu_max = avg_max("cpu")
+        psi_c, psi_c_max = avg_max("psi_cpu")
+        psi_i, psi_i_max = avg_max("psi_io")
+        parts = [f"CPU {cpu:.0f} % (peak {cpu_max:.0f})"]
+        if psi_c is not None:
+            parts.append(f"waiting for a CPU {psi_c:.0f} % of the time (peak {psi_c_max:.0f})")
+        if psi_i is not None and psi_i_max >= 10:
+            parts.append(f"for the disk {psi_i:.0f} % (peak {psi_i_max:.0f})")
+        mhz = [x for _, x in col("mhz")]
+        if mhz:
+            parts.append(f"mean CPU clock {min(mhz):.0f}-{max(mhz):.0f} MHz")
+        temp = [x for _, x in col("temp")]
+        if temp:
+            parts.append(f"max {max(temp):.0f} C")
+        thr = sum(x for _, x in col("throttle"))
+        if thr:
+            parts.append(f"{thr:.0f} throttle events")
+        mem = [x for _, x in col("mem_mb")]
+        swap = [x for _, x in col("swap_mb")]
+        if mem:
+            parts.append(f"free memory down to {min(mem) / 1024:.1f} GB")
+        if swap and max(swap) - min(swap) >= 200:
+            parts.append(f"swap grew by {(max(swap) - min(swap)) / 1024:.1f} GB")
+        gpu = [x for _, x in col("gpu")]
+        if gpu:
+            parts.append(f"GPU {sum(gpu) / len(gpu):.0f} % (peak {max(gpu):.0f})")
+        bad = (psi_c or 0) >= 20 or (psi_i or 0) >= 20 or (mem and min(mem) < 500) or (temp and max(temp) >= 95) or thr
+        self.add("Load", f"{len(rows)} samples: " + ", ".join(parts), "warn" if bad else "ok")
+        # the busiest programs on average (% of one core), and the worst moments
+        tot = {}
+        for _, kv in rows:
+            for item in filter(None, kv.get("top", "").split(",")):
+                name, _, v = item.rpartition(":")
+                tot[name] = tot.get(name, 0) + int(v or 0)
+        top = sorted(tot.items(), key=lambda kv: -kv[1])[:6]
+        if top:
+            self.add("Load", "busiest (% of one core, average): " +
+                     ", ".join(f"{n} {v / len(rows):.0f}" for n, v in top), "ok")
+        worst = sorted(col("psi_cpu") or col("cpu"), key=lambda tv: -tv[1])[:3]
+        if worst and (psi_c_max or cpu_max) >= 20:
+            tops = {t: kv.get("top", "") for t, kv in rows}
+            self.add("Load", "worst: " + "; ".join(f"{t} ({v:.0f}) {tops[t].split(',')[0].replace(':', ' ')}"
+                                                   for t, v in sorted(worst)), "warn" if bad else "ok")
 
     def audio(self):
         audiod = os.path.join(self.run, "audiod.log")
@@ -393,6 +466,7 @@ class Summary:
         self.qtcar()
         self.services()
         self.kernel()
+        self.load()
         self.audio()
         self.gps()
         self.camera()

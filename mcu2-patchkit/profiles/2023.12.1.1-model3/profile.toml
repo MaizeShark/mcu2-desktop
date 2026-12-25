@@ -1,0 +1,40 @@
+# Kit profile: which firmware it's for (mcu2_patch.py picks the profile whose [detect] matches
+# the rootfs) and the defaults ./tesla uses for it.
+description = "Model 3 MCU2 (Intel Atom), firmware 2023.12.1.1"
+
+[detect]
+version = "2023.12.1.1"     # usr/tesla/UI/bin/customerVersion.txt (first word)
+platform = "M3"             # UI_PLATFORM in etc/RunQtCar.env
+car = "model3"              # vehicle/: web panel (no simulator in this firmware)
+can_db = "model3-2023"      # vehicle/work/can-db-model3-2023.json
+
+[screen]
+center = "1920x1200"        # QtCar's display
+cluster = ""                # none: the Model 3 has one screen
+# software rendering for QtCar (tesla) and apviz (godot), whose shared memory segments only a root
+# X server can attach (as the S/X: tools/start.sh start_xvfb)
+mit_shm = "root"
+
+[features]
+maps = true                 # Valhalla 2.4.3 like the others: navigation/ tiles
+# voice commands: the recognizer is a gRPC client of Tesla's media server (no Google URLs as in 2019);
+# ./tesla start --voice points it at voice/speech-grpc.py (whisper.cpp) through settings.conf [speech_rec]
+voice = true
+voice_grpc = true
+# no ConnMan here: tools/host-connectivity.py tells QtCar over D-Bus that the PC is online (else
+# no online map: TileManager "internet: false")
+host_link = true                # until the 2019 tiles are checked against this Valhalla (c36181c)
+
+# TuneIn in the media app through mediaserver/ (the stand-in for Tesla's media server): ./tesla start --media-server
+media_server = true
+
+[services]
+# started first by ./tesla start, before the features' services (see ../2026.8.3-models/profile.toml)
+# apviz: the 3D car and driving visualization (Godot), which QtCar composites
+# qtcar-spotifyserver: Spotify's embedded player, on :4210; without it QtCar says "SpotifyServerAvailable=false"
+# and the Spotify source stays asleep (it is in the source menu through the kit's `spotify/enable`)
+# the rest: the Browser, web apps and Theater (Chromium 110 instances, as on the S/X)
+base = ["dbus", "escalator-stub", "qtcar-startup", "apviz", "qtcar-spotifyserver", "media-webapp-server",
+        "dbus-session-chromium-app", "chromium-adapter", "chromium-app-input", "chromium-app",
+        "dbus-session-chromium", "chromium-input", "chromium", "dbus-session-chromium-fullscreen",
+        "chromium-fullscreen-input", "chromium-fullscreen"]

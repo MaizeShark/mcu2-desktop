@@ -19,6 +19,14 @@ in 3D, the map shows online tiles.
 - Limits: the "touchscreen unresponsive" alert can show without touch. The UI assumes a car that
   answers; without `--vehicle` it shows "no car" states.
 
+**Driver profile picture**: there is no Tesla account here (no sign-in on the car: account
+profiles and their pictures come from Tesla's servers through the phone app), so the car only has
+local profiles, and the top bar shows their picture, `usr/tesla/UI/assets/{day,night}/profile/local_profile_pic.png`.
+`./tesla build-image --profile-picture FILE` (`PROFILE_PICTURE` in tesla.conf) replaces it with any
+picture, cropped to a centered square, made round and 40x40 (`tools/profile-picture.py`, Pillow or
+ImageMagick); the firmware's own is kept as `.orig`, and `--profile-picture default` puts it back.
+All firmwares but the 2019 Model 3 have it. Tested in the sandbox (2023 Model 3).
+
 **Native screen** (`--native`): the same on the PC's own screen, scaled to fit with black bars,
 with a real touchscreen passed through (see [usage.md](usage.md#on-the-pcs-own-screen-native)).
 
@@ -43,6 +51,28 @@ On the 2019 Model 3 image, the Web app is Tesla's Chromium Embedded Framework bu
 Always on (Toybox and the climate screen). QtCar asks its privileged helper (the escalator) to
 start them with runit's `sv`; the kit's `/sbin/sv` wrapper starts `/usr/bin/tvideo` on QtCar's
 display instead. Sound with `--audio`.
+
+On a desktop (`--native` with a window manager) the window manager would place tvideo's window
+itself, often behind QtCar's full-screen window: the video plays (its `sv-*.log` says "start
+playback") but the screen stays at the car's view. The kit's `qtcar-service` writes each video
+window's place (`/tmp/video-windows/<name>`, e.g. dog mode at 158,200 on the 2023 Model 3) and
+`tools/game-windows.py --videos` takes the window back from the window manager, puts it there and
+keeps it on top, as for the arcade. Without a window manager (VNC, the stick) nothing changes.
+Tested on XFCE (Fedora, the user's laptop, `--native --native-scale stretch`, GPU): dog mode at its place,
+the fireplace over the whole screen (XFCE had cut it to its work area). The video player decodes in
+software: with the GPU, GStreamer took VA-API's decoders and the window stayed empty (1x1).
+
+**XFCE's compositor** is switched off while `./tesla start --native` runs and back on at the end
+(`XFWM_COMPOSITING` in the run's `state`): it drew QtCar's full-screen window directly, and windows above
+it (TRAX, the videos) didn't show.
+
+**TRAX** (Toybox, 2023 Model 3) is a program of its own (`TeslaBeats`) that QtCar shows in its app area.
+Behind a window manager QtCar may not find its window: `game-windows.py --app` puts it at QtCar's place
+(`/tmp/games/tidk/teslabeats/tidk.vars`: 0,50 1920x1150). The kit's `trax-touch-full-width` lets it take
+touches over its whole width (it dropped everything right of x 1200, "invalid touch"). With the GPU it
+needs `/dev/dri` (`GPU_UIDS`). Tested on the laptop: songs, Add Track (piano), notes on the whole roll.
+Its sound can stutter: it asks for real-time priority and the ALSA sequencer, which the chroot refuses
+("renice failed", "cannot open sequencer"); not looked at yet.
 
 Model S/X 2026.8.3: fireplace, dog mode and camp mode (no HAL 9000 in this firmware). The car's
 escalator never runs here; the profile's `escalator-stub` answers QtCar's requests on
@@ -73,6 +103,15 @@ On when maps are installed (`--no-nav` switches it off).
   `/opt/navigon/tm/<region>/valhalla`. The kit and `install-maps.sh` set the settings QtCar
   needs (`[nav] forcePremiumNav`, the map region).
 - Logs: `valhalla.log`, `qtcar-tmserver.log`.
+- Spoken guidance (Model 3 2023): the car speaks turn instructions offline with Nuance Vocalizer
+  (`NuanceServer`, service `qtcar-nuanceserver`, port 4500), whose voices live on the car's map
+  partition, not in the firmware. A Tesla map package (a `.map` file, squashfs) carries them in
+  `tm/nuance/` (NA: en-US "ava", fr-CA, es-MX; about 180 MB each): `./tesla build-image --voices FILE`
+  (`NAV_VOICES=FILE`, `NAV_VOICE_LANGS="enu"` for one) copies them into the image
+  (`navigation/install-voices.sh`, `/opt/navigon/tm/nuance`), and `./tesla start --audio` then starts
+  `qtcar-nuanceserver`. Sandbox: it starts and loads the voice ("Nuance initialized", "Using voice: ava");
+  spoken output on the real chroot is untested. A language without a voice in the package stays silent.
+  The voices are Nuance's: never commit or share them.
 - Limits: **online routing doesn't work** (it needs the car's credentials / key for Tesla's
   servers), so only places inside the installed region can be routed to. Address search and
   geocoding go to Google online and work, and so do the traffic layer and the Superchargers on
@@ -199,6 +238,27 @@ Swipe down from the top Theater handle to dismiss it. For a blank or stuck view,
 confirmed in these tests. Theater's YouTube site is distinct from the YouTube Music source,
 whose sign-in still needs the Tesla music proxy.
 
+## Service mode (Model 3 2023.12.1.1)
+
+Service mode's red frame comes from QtCar; its menu (Vehicle Info, Driver Assist, ..., Service Alerts,
+Touch Check) is a web page in a fourth Chromium instance (window `ChromiumOdin`), served on
+`localhost:8000` by the firmware's `/opt/odin/service-ui`. When service mode starts, QtCar asks the
+escalator for it; the kit's `escalator-stub` then starts `qtcar-carserver` (the data values the pages read
+over D-Bus), `service-ui` and the Chromium with its session bus and touch input, and stops them again
+on exit. `tools/browser-touch.py` forwards touches to it (`logs/latest/service-touch.log`); DevTools on
+`127.0.0.1:9226`. Pages that run diagnostics need Tesla's `odin-engine` (`/odin/tasks` answers 500): not
+started. Seen in the sandbox with service mode switched on through `GUI_serviceMode`; the long press on
+"Model 3" (Controls > Software) didn't open the prompt there.
+
+With `--native` on a desktop (XFCE) the menu needs two things the car's QtCar does as its own window manager.
+`tools/game-windows.py` takes the window from the desktop's window manager (`--top ChromiumOdin`; inside its
+frame it stayed white). QtCar then has to hear that the window was mapped, or it never connects it: the menu
+isn't drawn at QtCar's place and taps on it go to the screen below (the map). Under another window manager
+QtCar's request for those events is refused, so the image's `qtcar_wm_shim.so` (preloaded into QtCar) and
+game-windows (`--adopt ChromiumOdin`) hand it exactly that one map request; QtCar sees no other window, as
+before. Tested on the laptop (XFCE): menu, taps, second entry, dog mode and TRAX alongside. Needs
+`./tesla build-image`.
+
 ## Arcade
 
 Always on (launcher -> Arcade): Beach Buggy Racing 2 (Tesla's own port, "cobalt") and the MAME
@@ -278,6 +338,11 @@ charging, lights, outside temperature, tire pressures, telltales.
   Stop/Start Charging works, and the session ends at the UI's charge limit. The cluster shows
   time remaining, energy added, kW and mi/hr (the center display's Charging tab has no session
   figures on this firmware).
+- Model 3 2023.12.1.1 (no simulator): charging sets the charger's figures as data values (no CAN message of this
+  firmware carries them): AC 11 kW, 3 x 16 A at 230 V; supercharging about 100 kW. The panel's **Screens** section
+  shows the full-screen charging view and the dog mode screen ("My driver will be back soon", with climate keeper on
+  dog) and goes back to the normal screen; the car would pick these itself, but the kit turns QtCar's display state
+  manager off on the Model 3.
 - Limits: the charger values on the charging screen (A, V) are the simulator's. Details: [`vehicle/README.md`](../vehicle/README.md).
 
 ## BeamNG.drive
@@ -302,6 +367,31 @@ position moves on the map.
   game itself (`beamng/README.md` lists what to check on the first drive). Game roads don't match
   the map's. The Model S/X has no steering angle signal. Details:
   [`beamng/README.md`](../beamng/README.md).
+
+## Phone GPS
+
+`--phone` (`PHONE=1`): the UI follows a phone. Its position moves the arrow on the map (navigation
+routes from there), its speed is the speedometer (in the UI's unit), the heading turns the arrow,
+the altitude goes into the GPS data, with both firmwares.
+
+- Needs: `openssl` (the certificate); `qrencode` for the QR code (optional). A phone on the same
+  network as this PC. Nothing is installed on the phone for the web page.
+- How: `./tesla start --phone` starts `phone/phone-bridge.py`, an HTTPS server on this PC's LAN address,
+  port 4455. `./tesla phone` shows the pairing link and a QR code; scanning it opens the web page, which
+  reads the phone's GPS (browser Geolocation) and POSTs it once a second. The bridge sends NMEA to
+  GpsManager and the drive state (gear, speed, odometer) through tesla-can.py's control port, like
+  `--beamng`; `--phone` implies `--vehicle` and replaces `tesla-gps.py` (`--gps LAT,LON` is where the
+  car stands before the first fix).
+- Security: a shared token (made on first use, in `~/.config/tesla-mcu/phone`), a self-signed
+  certificate, and the bridge listens on the LAN address only unless `--phone-bind 0.0.0.0`. The
+  protocol and what it does and doesn't protect: [phone.md](phone.md).
+- No fix for 5 s: the car stops at the last position (gear P, speed 0).
+- Limits: a browser delivers positions only while its page is in front with the screen on (the web
+  page keeps the screen on with the Wake Lock API). The Android and iOS apps in `phone/` run in the
+  background but are written without an SDK to test them on a phone: the Android one compiles, the
+  iOS one was never compiled. Bluetooth: only through the phone's tethering, with an adapter that
+  `--bluetooth` doesn't use ([phone.md](phone.md#bluetooth)). Tested with `phone/fake-phone.py`
+  and `phone/test_bridge.py`, not with a phone yet. Details: [`phone/README.md`](../phone/README.md).
 
 ## GPS
 
@@ -343,6 +433,20 @@ by AudioWeaver; on the Model S/X also Chromium web media, Browser and games thro
   channels, AudioWeaver (the car's DSP software) mixes them, audiod plays the result on the
   loopback card as the 8 channels of the car's amplifier. On the host, `arecord | sox | pw-play`
   records the other end, mixes the 8 channels to stereo (`AUDIO_REMIX`) and plays it.
+- Model 3 2023, slow PCs (`AUDIO_LITE`, `--audio-lite on|full`): AudioWeaver, the car's whole DSP, needs
+  1.5-1.9 billion CPU cycles a second (the car gives it its own cores). A PC whose clock is held low (a
+  15 W laptop under full load sits at 1.6 GHz) cannot finish a 4 ms block in time, and audiod fills the
+  gaps with silence: 25-90 % holes, "crunchy" sound. `tools/awe-tune.py --lite` lightens the layout over its
+  command port (`set_module_state`): `on` bypasses the limiters' filters (and, under the flat tuning, the speaker
+  EQ and compressors, which are off then anyway), `full` also mutes the telephone, eCall, pedestrian-speaker
+  and test parts (kept with `--voice`). Measured in the sandbox: 335 ms/s of CPU for AudioWeaver's two busy
+  threads -> 243 (`on`, flat) -> 164 (`full`, flat). `lean` does not lighten the layout but replaces it with
+  the one the firmware ships as `model3-rc.aws` (71 modules instead of 762: sources, volume and mutes, chimes,
+  a plain speaker upmix and the routing to the amplifier; no speaker EQ, limiters, loudness or speed EQ, no
+  telephone processing): 74 ms/s, and a music-like mix stayed 1 % silent with the CPU held to 3 cores' worth
+  of 1 ms slices where the full layout had 15-70 %. The volume, mute and chime controls of audiod still work
+  (its reads of the missing modules just fail). Every speaker channel carries the same full-range signal there, so the host mix-down uses 0.25 per channel instead of 0.5 (`AUDIO_REMIX` default); with 0.5 it clipped. It needs `./tesla build-image` once (the service script picks the
+  layout). Off by default; try `lean`, or `on` then `full`.
 - Model 3 tuning (`AUDIO_TUNING`, `--audio-tuning`, `./tesla audio-tuning T` while it runs):
   AudioWeaver tunes the 8 channels for the car's speakers: speaker EQ and crossovers,
   compressors, a cabin EQ, and delays that time-align the speakers (tweeters 1.4 ms ... rear
@@ -418,6 +522,16 @@ recognized on this PC. `./tesla voice` starts one (the recognizer listens until 
   0.2-0.4 s per command; the microphone path works. Open: the steering wheel's voice button
   (`STW_rightTop`, the right scroll wheel tilted left) reaches QtCar but didn't start a command
   in the sandbox; `./tesla voice` starts one.
+- Model 3 2023.12.1.1: its recognizer is a gRPC client of Tesla's media server
+  (`/tesla.media.api.v1.services.media.Media/Speech`, Ogg Opus 16 kHz from the car's own speech detector; no Google
+  URLs). `./tesla start --voice` points it at `voice/speech-grpc.py` on 127.0.0.1:8096 (settings.conf `[speech_rec]
+  grpc_server`, `use_ssl=false`), which uses the same end-of-speech detection and whisper.cpp and answers with the
+  transcript plus, for English commands it knows ("navigate to", "play", ...), the action. Needs once
+  `voice/setup-speech-grpc.sh` (the `h2` package into `voice/work/venv`, no sudo) and the car's message schemas, which
+  it carves from the image (as `--media-server` does, into the untracked `mediaserver/work/desc`). The recognizer only
+  starts a command while it thinks the car is online: `host-connectivity.py` also tells it directly (port 4280).
+  Without it: "connection error". Sandbox-tested (2026-12-22) with a recorded command fed in as the car's microphone:
+  transcript on screen, "navigate to San Francisco" opened the navigation search. Real chroot and microphone untested.
 - The Model S/X 2026 firmware recognizes commands on Tesla's server (gRPC); not supported
   (`notes/voice-and-calls.md`).
 
@@ -477,6 +591,9 @@ QtCar (saved in the image, `/var/lib/connman`); the PC is then online through th
   hat is unavailable in a desktop chroot. Its broker/worker split remains active. On the T480,
   ConnMan exposed powered Wi-Fi to QtCarConnMan and discovered seven service paths while Ethernet
   kept SSH connected. No network was joined, so authentication, DHCP and DNS are unverified.
+- Model 3 2023.12.1.1: the same patch for its connmand (`connman-no-car-apparmor-hat`, one byte: the
+  success test after the "changehat" write becomes unconditional; needs `./tesla build-image` once).
+  In the sandbox (no adapter) connmand and qtcar-connman start and stay up; joining a network is untested.
 
 ## DNS
 
@@ -532,6 +649,15 @@ QtCar is online through it like through any other route.
   QtCarSettings.db) and back to the previous value when the modem goes. MediaV2 and
   ChromiumAdapter only look at the Wi-Fi values, so `LINK_wifiState` and `CONN_wifiConnected`
   stay online too; the status bar shows the cell icon.
+- The 2023 Model 3 shows the LTE icon only for a few seconds: its status bar keeps it only for a weak
+  signal (one bar or less) or a slow network (E, 3G) and hides it otherwise
+  (`NetworkStatusBarItem::updateVisibility`). That is the firmware, not a lost connection.
+- The 2023 Model 3's service menu (Infotainment > Connectivity, Cell and Modem panels) reads its values through
+  QtCarServer, which takes them over from CenterDisplay. `--cellular` also sets `LINK_cellState`,
+  `CONN_cellPSState`, `CONN_registrationStatus` (registered/roaming/denied/unknown), `CONN_cellModel`,
+  `CONN_IMEIisValid`, `CONN_SIMisValid`, `CONN_cellSimSelection` (1, "Removable") and
+  `CONN_cellRoamingDisallowed` from ModemManager (the page shows no IMEI or operator itself). Firmwares
+  without these values ignore them. Tested on the laptop with a fake `mmcli`.
 - With `--wifi` the car's ConnMan owns the link values; cellular values are then only published
   while the PC is online over the modem (`--cellular-only`). A tester's run (2026-11-01): LTE
   -> Wi-Fi -> LTE switches the icons, but back on LTE QtCar was offline: ConnMan had left the
@@ -545,6 +671,25 @@ QtCar is online through it like through any other route.
   also a Quectel AG525R-GL) over Ethernet (AT commands on 192.168.90.60:50950, data on VLAN 20),
   not USB; its stock USB plugins have no QMI or MBIM, and QtCarConnMan only reads the modem
   `/tesla` with Tesla's `org.ofono.Tesla.Diagnostics` interface.
+
+## TuneIn on the 2023 Model 3
+
+`--media-server` (`MEDIA_SERVER=`): the 2023 firmware shows a streaming service only when Tesla's
+media server announces it. `mediaserver/` is a local stand-in (protobuf over HTTP on 127.0.0.1:4567,
+schemas carved from the image's own library) that announces TuneIn and answers its pages from TuneIn's
+public directory: categories, station lists, search, and playing a station through the firmware's
+`qtcar-mediaserver`. Sandbox-tested; not yet in the real chroot. Setup, what it changes and the limits:
+[media-server.md](media-server.md).
+
+Apple Music is left out of the 2023 Model 3's source menu (the kit's `no-apple-music` patch): it is a web
+app that needs a MusicKit developer token from Tesla's server, which only answers real cars, and the
+tokens built into it expired in August 2023, so it only ever showed its loading spinner.
+
+The same server answers two more of the car's requests to the "mothership": Controls -> Upgrades
+(`POST /vehicles/<VIN>/payment_url`, then the list it points at) shows "No available upgrades or
+subscriptions" instead of "Service Unavailable", and the media search lists Spotify, Slacker, USB and
+radio next to TuneIn (the client shows only the sources the server's search answer names; with TuneIn
+alone, Spotify's own results were dropped). Spotify's results need a signed-in Spotify (untested here).
 
 ## MITM CA
 

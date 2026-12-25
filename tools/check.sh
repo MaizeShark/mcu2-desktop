@@ -50,6 +50,9 @@ check_host() {
         tool fail xdpyinfo x11-utils "waits for the screen"
     fi
     tool fail curl curl "talks to QtCar"
+    case " $(profile_value "$(image_profile)" services) " in *" chromium "*)
+        tool warn xwininfo x11-utils "touches in the Browser and Theater" ;;
+    esac
     if python3 -c 'import sys; sys.exit(sys.version_info < (3, 11))' 2>/dev/null; then
         chk ok "python3 $(python3 -c 'import platform; print(platform.python_version())')"
     else
@@ -91,6 +94,7 @@ check_config() {
     case "$SIZE" in [0-9]*x[0-9]*) ;; *) chk fail "SIZE=$SIZE is not WIDTHxHEIGHT" ;; esac
     case "$CURSOR" in auto|on|off) ;; *) chk fail "CURSOR=$CURSOR is not auto, on or off" ;; esac
     case "$ROTATE" in normal|left|right|inverted) ;; *) chk fail "ROTATE=$ROTATE is not normal, left, right or inverted" ;; esac
+    case "$NATIVE_SCALE" in fit|stretch) ;; *) chk fail "NATIVE_SCALE=$NATIVE_SCALE is not fit or stretch" ;; esac
     if [ "$SCREEN" != native ] && [ "$ROTATE" != normal ]; then
         chk fail "ROTATE=$ROTATE needs --native"
     fi
@@ -157,6 +161,7 @@ check_ports() {
     busy=$( { ss -Hltnp 2>/dev/null; ss -Hlunp 2>/dev/null; } | awk '{print $4, $NF}')
     local game=""
     [ "$(on "$BEAMNG")" = 1 ] && game=$BEAMNG_PORT
+    [ "$(on "$PHONE")" = 1 ] && game="$game $PHONE_PORT"
     for p in $SERVICE_TCP_PORTS $SERVICE_UDP_PORTS $VNC_PORT $PANEL_PORT $game; do
         line=$(grep -E "[:.]$p users:|[:.]$p \$|[:.]$p " <<<"$busy" | head -1)
         [ -n "$line" ] || continue
@@ -355,9 +360,43 @@ print(" ".join(str(ipaddress.ip_address(a)) for a in sys.argv[1].replace(",", " 
         chk off "BeamNG.drive (--beamng)"
     fi
 
+    # PHONE
+    if [ "$(on "$PHONE")" = 1 ]; then
+        local paddr
+        paddr=$(phone_address)
+        [ "$(on "$BEAMNG")" = 1 ] && chk fail "PHONE=1 and BEAMNG=1 both drive the car" "use one of them"
+        case "$GPS" in -*) chk fail "PHONE=1: GPS can only be LAT,LON (where the car stands before the first fix), not \"$GPS\"" "--gps LAT,LON or --no-gps" ;; esac
+        [ "$(on "$VEHICLE")" = 1 ] || chk ok "PHONE=1 turns on vehicle data"
+        if command -v openssl >/dev/null 2>&1; then chk ok "openssl (the certificate for https)"
+        else chk fail "openssl is missing: the phone's browser needs https for the position" "$(pkg_install openssl)"; fi
+        if command -v qrencode >/dev/null 2>&1; then chk ok "qrencode (the pairing QR code)"
+        else chk warn "no qrencode: the pairing link is shown as text only" "$(pkg_install qrencode)"; fi
+        case "$PHONE_BIND" in
+            127.*|localhost) chk ok "phone: listens on $PHONE_BIND:$PHONE_PORT only (a cable: adb reverse tcp:$PHONE_PORT tcp:$PHONE_PORT)" ;;
+            0.0.0.0) chk warn "phone: listens on every interface of this PC ($PHONE_PORT/tcp); the token keeps strangers out" "PHONE_BIND=auto listens on ${paddr:-the LAN address} only" ;;
+            *) chk ok "phone: connects to https://${paddr:-$PHONE_BIND}:$PHONE_PORT/ (PHONE_BIND=$PHONE_BIND)"
+               case "$paddr" in 127.*) chk warn "no network address found: only a phone on a cable (adb reverse) can connect" ;; esac ;;
+        esac
+        case "$PHONE_BIND" in
+            127.*|localhost) ;;
+            *)
+                if systemctl is-active -q firewalld 2>/dev/null; then
+                    if firewall-cmd --query-port="$PHONE_PORT/tcp" >/dev/null 2>&1; then
+                        chk ok "firewalld lets $PHONE_PORT/tcp in"
+                    else
+                        chk warn "firewalld may block the phone ($PHONE_PORT/tcp not seen as open)" \
+                            "sudo firewall-cmd --add-port=$PHONE_PORT/tcp   (--permanent to keep it)"
+                    fi
+                fi ;;
+        esac
+        [ "$(on "$BLUETOOTH")" = 1 ] && chk ok "phone over Bluetooth is only possible with a second adapter, see docs/phone.md; Wi-Fi/cable are not affected"
+    else
+        chk off "phone position (--phone)"
+    fi
+
     # GPS
-    if [ "$(on "$BEAMNG")" = 1 ]; then
-        :   # the game's position, above
+    if [ "$(on "$BEAMNG")" = 1 ] || [ "$(on "$PHONE")" = 1 ]; then
+        :   # the game's or the phone's position, above
     elif [ -n "$GPS" ]; then
         local dev
         dev=$(sed -n 's/.*--uart  *\([^ ]*\).*/\1/p' <<<"$GPS")
@@ -410,6 +449,7 @@ features_on() {
     local f=""
     [ "$(on "$VEHICLE")" = 1 ] && f="$f vehicle"
     [ "$(on "$BEAMNG")" = 1 ] && f="$f beamng"
+    [ "$(on "$PHONE")" = 1 ] && f="$f phone"
     [ -n "$GPS" ] && f="$f gps"
     [ "$(on "$AUDIO")" = 1 ] && f="$f audio"
     [ -n "$MUSIC" ] && f="$f music"

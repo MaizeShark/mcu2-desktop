@@ -36,8 +36,8 @@ What the bridge does handle:
 `./tesla start --bluetooth` (tools/start.sh `start_bluetooth`): stops `bluetooth.service`, starts
 the bridge (it takes the adapter down itself), binds its pseudo terminal as the chroot's
 `/dev/ttyS0`, and starts the services `dbus` (the firmware's bus), `bsa_server`, `btd` (waits
-for both), `qtcar-bluetooth`, and with `--audio` on the Model 3 `a2dpbridge` (on the Model S/X
-audiod starts it itself, through the escalator stub). The `bt-watch` helper restarts btd when
+for both), `qtcar-bluetooth`, and with `--audio` on the 2019 Model 3 `a2dpbridge` (the newer
+firmware starts it itself, through the escalator stub). The `bt-watch` helper restarts btd when
 BSA restarts itself (below). `./tesla stop` gives the adapter back to BlueZ; if it doesn't answer,
 it reloads its driver and, as a last resort, power-cycles its USB port (`restore_bluetooth` in
 tools/common.sh).
@@ -50,6 +50,13 @@ tools/common.sh).
   Music plays through AudioWeaver once the car's audio source is Bluetooth: select it in the
   Media app ("Phone"). Underneath that is audiod's `source-select 3` (0 = the car's own media).
 - Not tried: calls (the hands-free audio path, eCall/mic channels), a second phone at once.
+
+## Model 3 2023.12.1.1 (2026-12-11)
+
+Only tried in the sandbox against a fake controller: BSA, btd and QtCarBluetooth start and own
+their D-Bus names, and "Add New Device" in the UI sends HCI inquiries. Like the S/X it needs
+`--emulate-vendor-success` (the default for firmware whose `btd` run script names a stack).
+Pairing, music and the phonebook are untested.
 
 ## Model S/X 2026.8.3 on the T480 (2026-09-28)
 

@@ -1,0 +1,23 @@
+:root { color-scheme: dark light; --bg: #111418; --fg: #e8eaed; --dim: #8b929b; --ok: #3ecf6e; --bad: #ff5d5d; --warn: #ffb020; --card: #1b2026; --accent: #3b82f6; }
+@media (prefers-color-scheme: light) { :root { --bg: #f5f6f8; --fg: #14181d; --dim: #5d6670; --card: #fff; } }
+* { box-sizing: border-box; }
+body { margin: 0; background: var(--bg); color: var(--fg); font: 16px/1.4 system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+       padding: env(safe-area-inset-top) env(safe-area-inset-right) env(safe-area-inset-bottom) env(safe-area-inset-left); }
+main { max-width: 30rem; margin: 0 auto; padding: 1rem; }
+h1 { font-size: 1.2rem; margin: .5rem 0; }
+.state { display: inline-block; padding: .2rem .7rem; border-radius: 1rem; font-weight: 600; margin: 0 0 .5rem; background: var(--card); }
+.state.on { color: var(--ok); } .state.off { color: var(--dim); } .state.warn { color: var(--warn); } .state.err { color: var(--bad); }
+.speed { font-size: 4.5rem; font-weight: 700; font-variant-numeric: tabular-nums; line-height: 1.1; }
+.speed span:last-child { font-size: 1.4rem; font-weight: 400; color: var(--dim); }
+.sub { color: var(--dim); font-size: .85rem; margin: .2rem 0 1rem; }
+button { width: 100%; padding: 1rem; font-size: 1.2rem; font-weight: 600; border: 0; border-radius: .8rem; background: var(--accent); color: #fff; }
+button.running { background: #b3323b; }
+dl { display: grid; grid-template-columns: 8rem 1fr; gap: .35rem .5rem; background: var(--card); padding: .8rem 1rem; border-radius: .8rem; margin: 1rem 0; }
+dt { color: var(--dim); } dd { margin: 0; font-variant-numeric: tabular-nums; word-break: break-word; }
+.note { padding: .7rem 1rem; border-radius: .6rem; margin: .5rem 0; background: var(--card); border-left: 4px solid var(--warn); }
+.note.bad { border-color: var(--bad); }
+details { background: var(--card); border-radius: .8rem; padding: .6rem 1rem; }
+details label { display: block; margin: .6rem 0; }
+input[type=password] { width: 100%; padding: .5rem; margin-top: .2rem; font-size: 1rem; }
+.hint { color: var(--dim); font-size: .85rem; }
+a { color: var(--accent); }

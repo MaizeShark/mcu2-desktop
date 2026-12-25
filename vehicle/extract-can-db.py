@@ -344,10 +344,14 @@ def main():
                     key = "%s@%s" % (m["name"], busname)
                     entry["name"] = m["name"]
             out[key] = entry
+    # the Model 3 2023.12.1.1 has no QtCarSimService: tesla-can.py then stands in for it
+    if len(all_buses) == 1 and not os.path.exists(os.path.join(args.rootfs, "usr/tesla/UI/bin/QtCarSimService")):
+        out["_meta"] = {"simulator": False}
     os.makedirs(os.path.dirname(os.path.abspath(args.output)), exist_ok=True)
     with open(args.output, "w") as f:
         json.dump(out, f, indent=1, sort_keys=True)
-    print("%d messages, %d signals, %d with a bit layout -> %s" % (len(out), nsig, nok, args.output), file=sys.stderr)
+    print("%d messages, %d signals, %d with a bit layout -> %s" % (len(out) - ("_meta" in out), nsig, nok,
+                                                                   args.output), file=sys.stderr)
 
 
 if __name__ == "__main__":

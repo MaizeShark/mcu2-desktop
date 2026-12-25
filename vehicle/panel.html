@@ -224,7 +224,7 @@ function set(obj) { return post({ values: obj }); }
 function msg(t, bad) { $("#msg").textContent = t; $("#msg").className = bad ? "bad" : ""; }
 
 // who drives a value (the source of tesla-can.py's control messages), and the badge it gets
-const DRIVERS = { gps: "GPS", beamng: "BeamNG" };
+const DRIVERS = { gps: "GPS", beamng: "BeamNG", phone: "Phone" };
 // live values that a signal set by the GPS or the game drives
 const LIVE_OWNER = { VAPI_shiftState: "DI_gear", VAPI_vehicleSpeed: "DI_vehicleSpeed", VAPI_odometer: "DI_odometer",
                      VAPI_driveRailOn: "SIM_driveRailOn" };

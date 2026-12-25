@@ -10,8 +10,10 @@ import ctypes
 import errno
 import os
 import re
+import shutil
 import struct
 import subprocess
+import sys
 
 
 EVENT = struct.Struct("llHHi")
@@ -84,6 +86,12 @@ class BrowserWindow:
 
 
 def geometry(path):
+    """The rectangles QtCar writes for the window. The S/X names its files
+    X.touch-Y-cid.geometry, the Model 3 2023 X-cid.geometry."""
+    return read_geometry(path) or read_geometry(re.sub(r"\.touch-[A-Za-z]+", "", path))
+
+
+def read_geometry(path):
     try:
         with open(path, encoding="ascii") as source:
             for line in source:
@@ -101,12 +109,16 @@ def geometry(path):
 
 
 def run(root, display, title, geometry_file):
+    if not shutil.which("xwininfo"):
+        sys.exit("browser-touch: xwininfo is missing, touches can't reach the browser window; install it "
+                 "(Fedora: xwininfo, Debian: x11-utils)")
     x11 = BrowserWindow(display, title)
     device = os.path.join(root, "dev/input/touch")
     geometry_path = os.path.join(root, "opt/games/run/i2v", geometry_file)
     print(f"browser-touch: listening on {device}, sending to {title} on {display}", flush=True)
     slot, contacts, start, last, moved, scroll = 0, {}, None, None, False, 0
     regions, window = None, None
+    warned = False
     with open(device, "rb", buffering=0) as source:
         while True:
             try:
@@ -136,6 +148,9 @@ def run(root, display, title, geometry_file):
             if start is None:
                 regions = geometry(geometry_path)
             point = None
+            if contact and None not in contact and not regions and start is None and not warned:
+                print(f"browser-touch: no touch rectangle in {geometry_path} (yet)", flush=True)
+                warned = True
             if contact and None not in contact and regions:
                 x, y = contact
                 (left, top, width, height), keyboard = regions
@@ -163,6 +178,9 @@ def run(root, display, title, geometry_file):
                 if not moved:
                     if window:
                         x11.button(window, *last, 1)
+                    # one line per tap: where in the window, and whether the window was there
+                    print(f"browser-touch: tap {last[0]},{last[1]} -> "
+                          + (f"0x{window:x}" if window else f"no window \"{title}\""), flush=True)
                 start = last = None
                 window = None
 

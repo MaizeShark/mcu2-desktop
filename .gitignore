@@ -20,6 +20,8 @@
 !/stick/
 !/voice/
 !/beamng/
+!/phone/
+!/mediaserver/
 
 /mcu2-patchkit/downloads/
 # downloaded / built by mcu2_patch.py (sources.toml, src/); never commit the libraries
@@ -32,5 +34,14 @@ __pycache__/
 /voice/work/
 # the mod zip can contain a local address
 /beamng/work/
+# the phone bridge keeps its token and certificate outside the repository; just in case
+/phone/**/*.pem
+/phone/**/token
+/phone/android/**/build/
+/phone/android/.gradle/
+/phone/android/.kotlin/
+/phone/android/local.properties
 # the stick image contains the firmware: never commit it
 /stick/work/
+# descriptors carved from the car's media library (Tesla's schema: never commit)
+/mediaserver/work/

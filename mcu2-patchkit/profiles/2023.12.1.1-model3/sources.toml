@@ -1,0 +1,150 @@
+# Download sources for this profile's files in payload/2023.12.1.1-model3/.
+# This firmware has glibc 2.34 and libstdc++ 6.0.29 (GLIBCXX_3.4.29): Mesa 20.3.5 with llvmpipe,
+# glvnd, LLVM 11 and their libraries from Debian 11 (glibc 2.31), which load as they are. Found 2026-12-11.
+# Debian 11 is in archive.debian.org.  Format: see ../2019.20.4.2-model3/sources.toml.
+
+["opt/mesa/lib/dri/i965_dri.so"]
+url    = "https://archive.debian.org/debian/pool/main/m/mesa/libgl1-mesa-dri_20.3.5-1_amd64.deb"
+sha256 = "08e8bc20077e188da7061f77d23a336782d8463c0cc112fabbfa9c8b45923fd2"
+member = "usr/lib/x86_64-linux-gnu/dri/i965_dri.so"
+
+["opt/mesa/lib/dri/swrast_dri.so"]
+url    = "https://archive.debian.org/debian/pool/main/m/mesa/libgl1-mesa-dri_20.3.5-1_amd64.deb"
+sha256 = "08e8bc20077e188da7061f77d23a336782d8463c0cc112fabbfa9c8b45923fd2"
+member = "usr/lib/x86_64-linux-gnu/dri/swrast_dri.so"
+
+["opt/mesa/lib/libEGL.so.1"]
+url    = "https://archive.debian.org/debian/pool/main/libg/libglvnd/libegl1_1.3.2-1_amd64.deb"
+sha256 = "3a5583ebd7a9d8ad102484db9637c409561428d21345037b310c4ef2ca8e8837"
+member = "usr/lib/x86_64-linux-gnu/libEGL.so.1.1.0"
+
+["opt/mesa/lib/libEGL_mesa.so.0"]
+url    = "https://archive.debian.org/debian/pool/main/m/mesa/libegl-mesa0_20.3.5-1_amd64.deb"
+sha256 = "a0c36a3665af89cbc96f865bd1b64c6c07b93096e91ba5b470d375d02dfa6d82"
+member = "usr/lib/x86_64-linux-gnu/libEGL_mesa.so.0.0.0"
+
+["opt/mesa/lib/libGL.so.1"]
+url    = "https://archive.debian.org/debian/pool/main/libg/libglvnd/libgl1_1.3.2-1_amd64.deb"
+sha256 = "f300f9610b5f05f1ce566c4095f1bf2170e512ac5d201c40d895b8fce29dec98"
+member = "usr/lib/x86_64-linux-gnu/libGL.so.1.7.0"
+
+["opt/mesa/lib/libGLESv2.so.2"]
+url    = "https://archive.debian.org/debian/pool/main/libg/libglvnd/libgles2_1.3.2-1_amd64.deb"
+sha256 = "367116f5e3b3a003a80203848b5ce1401451a67c2b2b9d6a383efc91badb0724"
+member = "usr/lib/x86_64-linux-gnu/libGLESv2.so.2.1.0"
+
+["opt/mesa/lib/libGLX.so.0"]
+url    = "https://archive.debian.org/debian/pool/main/libg/libglvnd/libglx0_1.3.2-1_amd64.deb"
+sha256 = "cb642200f7e28e6dbb4075110a0b441880eeec35c8a00a2198c59c53309e5e17"
+member = "usr/lib/x86_64-linux-gnu/libGLX.so.0.0.0"
+
+["opt/mesa/lib/libGLX_mesa.so.0"]
+url    = "https://archive.debian.org/debian/pool/main/m/mesa/libglx-mesa0_20.3.5-1_amd64.deb"
+sha256 = "2d19e2addfbea965220e62f512318351f12bdfe7e180f265f00d0f2834a77833"
+member = "usr/lib/x86_64-linux-gnu/libGLX_mesa.so.0.0.0"
+
+["opt/mesa/lib/libGLdispatch.so.0"]
+url    = "https://archive.debian.org/debian/pool/main/libg/libglvnd/libglvnd0_1.3.2-1_amd64.deb"
+sha256 = "52a4464d181949f5ed8f7e55cca67ba2739f019e93fcfa9d14e8d65efe98fffc"
+member = "usr/lib/x86_64-linux-gnu/libGLdispatch.so.0.0.0"
+
+["opt/mesa/lib/libLLVM-11.so.1"]
+url    = "https://archive.debian.org/debian/pool/main/l/llvm-toolchain-11/libllvm11_11.0.1-2_amd64.deb"
+sha256 = "eaff3c8dd6039af90b8b6bdbf33433e35d8c808a7aa195d0e3800ef5e61affff"
+member = "usr/lib/x86_64-linux-gnu/libLLVM-11.so.1"
+
+["opt/mesa/lib/libbsd.so.0"]
+url    = "https://archive.debian.org/debian/pool/main/libb/libbsd/libbsd0_0.11.3-1+deb11u1_amd64.deb"
+sha256 = "6ec5a08a4bb32c0dc316617f4bbefa8654c472d1cd4412ab8995f3955491f4a8"
+member = "usr/lib/x86_64-linux-gnu/libbsd.so.0.11.3"
+
+["opt/mesa/lib/libdrm_amdgpu.so.1"]
+url    = "https://archive.debian.org/debian/pool/main/libd/libdrm/libdrm-amdgpu1_2.4.104-1_amd64.deb"
+sha256 = "0005f21e342925bd26a25185289ae035aa931ced8f6fd9e3d4deade36d272ecd"
+member = "usr/lib/x86_64-linux-gnu/libdrm_amdgpu.so.1.0.0"
+
+["opt/mesa/lib/libdrm_nouveau.so.2"]
+url    = "https://archive.debian.org/debian/pool/main/libd/libdrm/libdrm-nouveau2_2.4.104-1_amd64.deb"
+sha256 = "dbf4a3be55c609b1a2ea89d6782ae5c9a5b991844917dcd42c01666b73a96ceb"
+member = "usr/lib/x86_64-linux-gnu/libdrm_nouveau.so.2.0.0"
+
+["opt/mesa/lib/libdrm_radeon.so.1"]
+url    = "https://archive.debian.org/debian/pool/main/libd/libdrm/libdrm-radeon1_2.4.104-1_amd64.deb"
+sha256 = "c33cd14e8ed7e2dfc02696ed51d4795c5797b0821666667e0a889bba705862b0"
+member = "usr/lib/x86_64-linux-gnu/libdrm_radeon.so.1.0.1"
+
+["opt/mesa/lib/libedit.so.2"]
+url    = "https://archive.debian.org/debian/pool/main/libe/libedit/libedit2_3.1-20191231-2+b1_amd64.deb"
+sha256 = "ac545f6ad10ba791aca24b09255ad1d6d943e6bc7c5511d5998e104aee51c943"
+member = "usr/lib/x86_64-linux-gnu/libedit.so.2.0.63"
+
+["opt/mesa/lib/libelf.so.1"]
+url    = "https://archive.debian.org/debian/pool/main/e/elfutils/libelf1_0.183-1_amd64.deb"
+sha256 = "e1ad132d502b255023c222d0cae1d02ca941f6b68fd0e9b908c6004cc326592c"
+member = "usr/lib/x86_64-linux-gnu/libelf-0.183.so"
+
+["opt/mesa/lib/libffi.so.7"]
+url    = "https://archive.debian.org/debian/pool/main/libf/libffi/libffi7_3.3-6_amd64.deb"
+sha256 = "30ca89bfddae5fa6e0a2a044f22b6e50cd17c4bc6bc850c579819aeab7101f0f"
+member = "usr/lib/x86_64-linux-gnu/libffi.so.7.1.0"
+
+["opt/mesa/lib/libgbm.so.1"]
+url    = "https://archive.debian.org/debian/pool/main/m/mesa/libgbm1_20.3.5-1_amd64.deb"
+sha256 = "2d9b07282e46e3c9398613b6d4fe86c3259e4326b158be7e1f4f58cab541156c"
+member = "usr/lib/x86_64-linux-gnu/libgbm.so.1.0.0"
+
+["opt/mesa/lib/libglapi.so.0"]
+url    = "https://archive.debian.org/debian/pool/main/m/mesa/libglapi-mesa_20.3.5-1_amd64.deb"
+sha256 = "aa8f8eaf13224cbb8729416be79350460f7f2230193b2da5d5e24f3dc7e9985f"
+member = "usr/lib/x86_64-linux-gnu/libglapi.so.0.0.0"
+
+["opt/mesa/lib/libmd.so.0"]
+url    = "https://archive.debian.org/debian/pool/main/libm/libmd/libmd0_1.0.3-3_amd64.deb"
+sha256 = "9e425b3c128b69126d95e61998e1b5ef74e862dd1fc953d91eebcc315aea62ea"
+member = "usr/lib/x86_64-linux-gnu/libmd.so.0.0.4"
+
+["opt/mesa/lib/libsensors.so.5"]
+url    = "https://archive.debian.org/debian/pool/main/l/lm-sensors/libsensors5_3.6.0-7_amd64.deb"
+sha256 = "b9cb9a081ea3c9b68ef047d7e51f3b84bccde1a2467d5657df4c5d54775b187e"
+member = "usr/lib/x86_64-linux-gnu/libsensors.so.5.0.0"
+
+["opt/mesa/lib/libtinfo.so.6"]
+url    = "https://archive.debian.org/debian/pool/main/n/ncurses/libtinfo6_6.2+20201114-2+deb11u2_amd64.deb"
+sha256 = "96ed58b8fd656521e08549c763cd18da6cff1b7801a3a22f29678701a95d7e7b"
+member = "lib/x86_64-linux-gnu/libtinfo.so.6.2"
+
+["opt/mesa/lib/libwayland-client.so.0"]
+url    = "https://archive.debian.org/debian/pool/main/w/wayland/libwayland-client0_1.18.0-2~exp1.1_amd64.deb"
+sha256 = "4baf16bb3a35823251453368ee078b6be6a14f97b05c19783b5acd4232a608ea"
+member = "usr/lib/x86_64-linux-gnu/libwayland-client.so.0.3.0"
+
+["opt/mesa/lib/libwayland-server.so.0"]
+url    = "https://archive.debian.org/debian/pool/main/w/wayland/libwayland-server0_1.18.0-2~exp1.1_amd64.deb"
+sha256 = "1df9a6e304bdaebdd53e1044c6eadcda95c914119e9426c2866eaa619a49c85b"
+member = "usr/lib/x86_64-linux-gnu/libwayland-server.so.0.1.0"
+
+["opt/mesa/lib/libz3.so.4"]
+url    = "https://archive.debian.org/debian/pool/main/z/z3/libz3-4_4.8.10-1_amd64.deb"
+sha256 = "7a38c2dd985eb9315857588ee06ff297e2b16de159dec85bd2777a43ebe9f458"
+member = "usr/lib/x86_64-linux-gnu/libz3.so.4"
+
+["opt/mesa/lib/libzstd.so.1"]
+url    = "https://archive.debian.org/debian/pool/main/libz/libzstd/libzstd1_1.4.8+dfsg-2.1_amd64.deb"
+sha256 = "5dcadfbb743bfa1c1c773bff91c018f835e8e8c821d423d3836f3ab84773507b"
+member = "usr/lib/x86_64-linux-gnu/libzstd.so.1.4.8"
+
+# Debian 11's Chromium of the firmware's version (the firmware's crash handler does nothing)
+["usr/lib/tesla-chromium/chrome_crashpad_handler"]
+url    = "https://snapshot.debian.org/archive/debian-security/20230301T000000Z/pool/updates/main/c/chromium/chromium-common_110.0.5481.177-1~deb11u1_amd64.deb"
+sha256 = "ff2c639acab7920990083a4422b4d069da0bcceab9545e75151c2684fc72fba0"
+member = "usr/lib/chromium/chrome_crashpad_handler"
+
+["usr/lib/tesla-chromium/libjsoncpp.so.24"]
+url    = "https://archive.debian.org/debian/pool/main/libj/libjsoncpp/libjsoncpp24_1.9.4-4_amd64.deb"
+sha256 = "4e43501e9f43f9c8b28ae1480dec83b6f8ffb565acfdab2016e649caf6b9fe5a"
+member = "usr/lib/x86_64-linux-gnu/libjsoncpp.so.1.9.4"
+
+["usr/lib/tesla-chromium/libdouble-conversion.so.3"]
+url    = "https://archive.debian.org/debian/pool/main/d/double-conversion/libdouble-conversion3_3.1.5-6.1_amd64.deb"
+sha256 = "0a22f1cca233c2347320d56c65312caafb99e379c1aa48af6164a8905ce34672"
+member = "usr/lib/x86_64-linux-gnu/libdouble-conversion.so.3.1"

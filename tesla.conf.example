@@ -40,6 +40,13 @@
 # car = also the car's speaker delays (hollow when added up to stereo). ./tesla audio-tuning
 # switches it while running. Option: --audio-tuning
 #AUDIO_TUNING=flat
+# Model 3 2023 on a slow or power-limited PC (a laptop at 1.6 GHz, a NUC): sound with holes ("crunchy")
+# because AudioWeaver, the car's whole DSP, cannot finish in time. off = the car's layout; on = skip the
+# limiters (and, with flat tuning, the speaker EQ/compressors that are off anyway), -13..-27 % CPU;
+# full = also mute the telephone/eCall/pedestrian-speaker/test parts, -50 % in total (not with --voice's
+# microphone path); lean = the car's own reduced layout (model3-rc.aws: 71 modules instead of 762, no
+# EQ/limiters/upmix/telephone, about a fifth of the CPU; needs ./tesla build-image once). Option: --audio-lite
+#AUDIO_LITE=off
 
 # The car's Bluetooth (Broadcom's stack from the firmware) on this PC's adapter: pairing, phone,
 # contacts, music (with AUDIO=1). BlueZ is stopped while it runs. auto = on when BT_ADAPTER
@@ -60,6 +67,18 @@
 # auto = on when ModemManager has a modem. Options: --cellular, --no-cellular
 #CELLULAR=0
 
+# TuneIn in the media app (Model 3 firmware 2023.12.1.1 only): a local stand-in for Tesla's media
+# server (mediaserver/, docs/media-server.md) announces TuneIn and serves its stations from TuneIn's
+# public directory; the car's "mothership" host name points at it for the run. Needs --audio to be heard.
+# Options: --media-server, --no-media-server
+#MEDIA_SERVER=0
+
+# Debugging: the PC's load every DEBUG_INTERVAL seconds into the run's logs/<time>/stats.log (CPU,
+# time spent waiting for a CPU or the disk, clock, temperature, memory, GPU, the busiest programs);
+# ./tesla logs sums it up. Costs well under 1 % of one core. Options: --debug, --no-debug
+#DEBUG=0
+#DEBUG_INTERVAL=5
+
 # Voice commands (Model 3): the firmware's speech recognizer, with the recognition on this PC
 # (whisper.cpp, built by voice/build-whisper.sh; with CUDA when the toolkit is there) instead of
 # Google's server. The microphone needs AUDIO=1. Start a command with ./tesla voice. VOICE_MODEL:
@@ -75,6 +94,17 @@
 # Options: --beamng, --no-beamng, --beamng-bind ADDR
 #BEAMNG=0
 #BEAMNG_BIND=127.0.0.1
+
+# A phone's position: the UI follows a phone (the web page the bridge serves, or the Android/iOS
+# app in phone/) over Wi-Fi: the arrow and the speed. Implies VEHICLE=1; GPS (LAT,LON) is where the
+# car stands before the first fix. Pairing link and QR code: ./tesla phone. PHONE_BIND: where the
+# phone connects: auto = this PC's LAN address (not every interface), 127.0.0.1 for a cable (adb
+# reverse), 0.0.0.0 every interface. PHONE_ARGS: more phone-bridge.py options, e.g. "--units kmh
+# --battery" (the phone's battery as the car's). The token and the certificate are in
+# ~/.config/tesla-mcu/phone. docs/phone.md. Options: --phone, --no-phone, --phone-bind ADDR
+#PHONE=0
+#PHONE_BIND=auto
+#PHONE_ARGS=""
 
 # The chroot's DNS servers. host = this PC's (its /etc/resolv.conf, followed while it runs: a
 # network that blocks other DNS servers, a VPN's own, the modem's); or addresses such as
@@ -101,6 +131,18 @@
 
 # Offline navigation (valhalla + qtcar-tmserver), started when maps are installed. Option: --no-nav
 #NAV=1
+# Spoken navigation guidance (Model 3 2023): the voices come from a Tesla map package (a .map file;
+# ./tesla build-image installs them into the image, navigation/install-voices.sh). NAV_VOICE_LANGS
+# picks voices (e.g. "enu" = en-US; default: all in the package). Started with --audio.
+# Option: ./tesla build-image --voices FILE
+#NAV_VOICES=
+#NAV_VOICE_LANGS=
+
+# The driver profile picture in the top bar: any picture (made round, 40x40), installed into the
+# image by ./tesla build-image; "default" puts the car's own back. Without a Tesla account the car
+# only has local profiles, so this is the only picture it shows.
+# Option: ./tesla build-image --profile-picture FILE
+#PROFILE_PICTURE=
 
 # More firmware services to start, e.g. SERVICES="qtcar-connman" (list: ./tesla services).
 # Option: --services "..."
@@ -118,6 +160,9 @@
 # native: the monitor for QtCar (an xrandr output name; auto = the primary one). Other monitors
 # are switched off while it runs and restored afterwards. Option: --native-output NAME
 #NATIVE_OUTPUT=auto
+# native: the UI (1920x1200) on a panel of another shape: fit (scaled, black bars) or stretch (fills
+# the panel; the proportions change). Option: --native-scale fit|stretch
+#NATIVE_SCALE=fit
 # native: rotate the selected output and touchscreen while QtCar runs; restored at stop.
 # normal, left (270 degrees), right (90 degrees), inverted (180 degrees). Option: --rotate DIR
 #ROTATE=normal
@@ -157,5 +202,9 @@
 # The pristine firmware dump ./tesla build-image --fresh copies (never modified), and the
 # user-owned copy ./tesla build-image --sandbox updates (for ./sandbox.sh). A second firmware
 # gets its own config file with these three: ./tesla --config tesla-s.conf ...
+# The Model 3 firmware 2023.12.1.1 (tesla-m3-2023.conf; voice not yet):
+#   IMAGE=./mcu2-m3-2023.ext4
+#   DUMP=./mcu2-m3-2023-original
+#   SANDBOX_ROOT=./sandbox/rootfs-m3-2023
 #DUMP=./mcu2-original
 #SANDBOX_ROOT=./sandbox/rootfs

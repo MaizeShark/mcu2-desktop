@@ -340,8 +340,34 @@ class Bridge:
             self.send(out)
 
 
+def db_metric(path):
+    """The same from QtCar's settings database (it stores GUI_distanceUnits as a QVariant int:
+    0 miles, 1 kilometers): the 2023 Model 3's QtCar has no data value server on :4220 (that
+    port is its Spotify client), so there is nothing to ask. None if unreadable."""
+    import sqlite3
+    try:
+        db = sqlite3.connect("file:%s?mode=ro" % path, uri=True, timeout=1.0)
+        try:
+            row = db.execute("select value from data where key = 'DataValues/GUI_distanceUnits'").fetchone()
+        finally:
+            db.close()
+    except (sqlite3.Error, OSError):
+        return None
+    if not row or len(row[0]) < 4:
+        return None
+    return int.from_bytes(bytes(row[0])[-4:], "big") == 1
+
+
 def ui_metric():
-    """Is the UI set to kilometres? None while QtCar doesn't answer."""
+    """Is the UI set to kilometres? None while QtCar doesn't answer (then the settings database named by
+    TESLA_QTCAR_DB, if any, tells: QtCar writes the setting there when it's changed)."""
+    metric = http_metric()
+    if metric is None and os.environ.get("TESLA_QTCAR_DB"):
+        return db_metric(os.environ["TESLA_QTCAR_DB"])
+    return metric
+
+
+def http_metric():
     conn = http.client.HTTPConnection("127.0.0.1", QTCAR_PORT, timeout=1.0)
     try:
         conn.request("GET", "/_data_get_value_request_?name=GUI_distanceUnits")
@@ -350,7 +376,7 @@ def ui_metric():
         return None
     finally:
         conn.close()
-    if not value or value.startswith("{"):      # an empty data value
+    if value not in ("Kilometers", "Miles"):    # empty ("{  }"), or not a data value server at all
         return None
     return value == "Kilometers"
 

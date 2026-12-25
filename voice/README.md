@@ -28,3 +28,22 @@ settings (settings.conf): `simulated_input_filename` (a WAV instead of the mic, 
 Timing on an i7-6700K (CPU, base model, a 2 s command): 1.5 s with 4 threads; 8 threads (the
 hyperthreads) took 7 s. Accuracy with base on espeak's voice through AMR is mediocre (names,
 "Bohemian Rhapsody"); a larger model on the GPU is the fix.
+
+## The 2023 Model 3 (firmware 2023.12.1.1): gRPC
+
+Its recognizer streams to Tesla's media server instead: `speech-grpc.py` is a stand-in for that one
+method (`Media/Speech`), on 127.0.0.1:8096, with the same endpointer and whisper.cpp. Not yet
+hooked into `./tesla start`, and not yet tried with the car's recognizer.
+
+```sh
+voice/setup-speech-grpc.sh      # h2 into voice/work/venv
+voice/build-whisper.sh          # as above
+voice/work/venv/bin/python voice/speech-grpc.py --rootfs sandbox/rootfs-m3-2023
+```
+
+The car's side, in settings.conf: `[speech_rec]` `grpc_server=127.0.0.1:8096`, `use_ssl=false`.
+
+`--rootfs` carves the message descriptors into `mediaserver/work/desc` (untracked, never commit);
+leave it out once they are there. `--fake TEXT` needs no whisper. Besides the transcript it answers
+"navigate/drive to X" (or home, work), "call X", "play X" and "play" with the matching action;
+English only. Test: `voice/work/venv/bin/python voice/test_speech_grpc.py`.

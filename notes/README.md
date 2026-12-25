@@ -25,9 +25,18 @@ earlier ones where they disagree. Up to session 7 they call the unit "MCU3" and 
 | `session16-2026-10-31.md` | A cellular modem: the car's oFono/Telit stack, what the status bar reads, the host's ModemManager as the car's LTE (`--cellular`), the stick's modem packages; sandbox SELinux fix |
 | `session17-2026-11-03.md` | `--mitm-cert`: the Model 3's TLS stores (OpenSSL, Qt 4.8, CEF's NSS 3.39), a per-run CA for mitmproxy, the PKCS#11 3.2 trust pitfall |
 | `session19-2026-11-06.md` | BeamNG.drive drives the UI (`--beamng`): the game's protocols, the mod, the bridge, tested with a stand-in for the game |
+| `session20-2026-11-06.md` | the older Model S/X firmware 2025.20.6: a profile on top of 2026's tables, its glibc, Chromium 127's crashpad, the escalator's old framing (sandbox-tested) |
 | `session20-2026-11-30.md` | the Model 3's sound on PC speakers: the AudioWeaver layout, its command port (and its LAN exposure), measuring the DSP in the sandbox, `AUDIO_TUNING` |
+| `session21-2026-12-11.md` | the Model 3 firmware 2023.12.1.1: Mesa for glibc 2.34, vehicle data without the simulator, the 3D car (apviz); ICE vs MCU2 builds |
+| `model3-2023-parity.md` | the 2023 Model 3 parity list |
+| `streaming-services.md` | survey: how Spotify, Apple Music and co sign in, and what a local stand-in for Tesla's server could do |
+| `session22-phone-gps.md` | a phone's GPS drives the UI (`--phone`): the HTTPS protocol, the bridge, web page, Android/iOS apps, what was and wasn't tested, the Bluetooth evaluation |
+| `session23-2026-12-21.md` | a bug list for the Model 3 2023: doors, blinkers, climate keeper, seats, the charging cable, the car pictures, the service menu; leads |
+| `session23-media-server.md` | TuneIn on the 2023 Model 3: Tesla's media API (protobuf over HTTP) read from the library, `mediaserver/` as the stand-in, how the client's pages work, what was seen in the sandbox |
 | `model-s-parity.md` | the Model S/X parity list (verified / untested / missing), the agreed order and its progress |
 | `voice-and-calls.md` | survey: voice commands (both firmwares' recognizers, the mic path through AudioWeaver) and hands-free call audio (SCO over HCI through the bridge); plan |
 | `bluetooth-parrot.md` | survey: the "Parrot" DataValue service behind Bluetooth track metadata/cover art in `QtCarBluetooth` (both firmwares); why it's unrelated to Gracenote and where the trail goes cold (`libbsa.so`/`btd`) |
 | `ideas.md` | ideas that aren't planned yet (a real HW2.5 Autopilot computer on the PC's Ethernet) |
 | `next-session-prompt.md` | the prompt for the next session |
+| [mothership-endpoints.md](mothership-endpoints.md) | 2026-12-21: every mothership endpoint of the 2023 Model 3 firmware (static analysis): caller, request, response, timing, stand-in status |
+| [cloud-standin-prompt.md](cloud-standin-prompt.md) | 2026-12-23: the prompt for a local, wire-compatible stand-in for Tesla's whole cloud (mothership, upgrades, updates, hermes, vault/profiles, media, the phone API) |

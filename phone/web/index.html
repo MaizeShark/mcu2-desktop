@@ -1,0 +1,50 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="color-scheme" content="dark light">
+<meta name="theme-color" content="#111418">
+<title>Tesla MCU: phone position</title>
+<link rel="stylesheet" href="/style.css">
+</head>
+<body>
+<main>
+  <h1>Phone position</h1>
+  <p id="state" class="state off">Stopped</p>
+
+  <div id="secure" class="note bad" hidden></div>
+  <div id="auth" class="note bad" hidden></div>
+
+  <div class="speed"><span id="speed">--</span> <span id="units">km/h</span></div>
+  <p class="sub">in the car's UI <span id="car"></span></p>
+
+  <button id="toggle" type="button">Start</button>
+
+  <dl>
+    <dt>Position</dt><dd id="pos">-</dd>
+    <dt>Accuracy</dt><dd id="acc">-</dd>
+    <dt>Phone speed</dt><dd id="phonespeed">-</dd>
+    <dt>Heading</dt><dd id="heading">-</dd>
+    <dt>Altitude</dt><dd id="alt">-</dd>
+    <dt>Last fix</dt><dd id="age">-</dd>
+    <dt>Sent</dt><dd id="sent">0</dd>
+    <dt>Answer</dt><dd id="answer">-</dd>
+    <dt>Screen on</dt><dd id="wake">-</dd>
+  </dl>
+
+  <details>
+    <summary>Settings</summary>
+    <label><input type="checkbox" id="keepOn" checked> keep the screen on (Wake Lock)</label>
+    <label><input type="checkbox" id="sendBat" checked> send the battery level (where the browser has it)</label>
+    <label>Token <input type="password" id="token" autocomplete="off" autocapitalize="off" spellcheck="false" placeholder="from ./tesla phone"></label>
+    <p class="sub">The token is kept in this browser only. <a href="/cert.pem">Certificate</a> for installing it on the phone.</p>
+  </details>
+
+  <p class="hint">Keep this page open and in front. A browser stops delivering positions when the
+  screen turns off or another app is in front (iPhone: always; Android: usually). The apps in the
+  repository (<code>phone/android</code>, <code>phone/ios</code>) keep going in the background.</p>
+</main>
+<script src="/app.js"></script>
+</body>
+</html>

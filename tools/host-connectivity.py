@@ -1,8 +1,8 @@
 #!/usr/bin/env python3
 """Feed the host's internet reachability, and its cellular modem, into QtCar's data values.
 
-Model S/X (default): through D-Bus (the chroot's dbus-send, run as root) to DvServer and
-CenterDisplay. The host route is presented as a Wi-Fi link (see publish_wifi).
+Model S/X and Model 3 2023 (default): through D-Bus (the chroot's dbus-send, run as root) to
+CenterDisplay and, where the firmware has it, DvServer. The host route is presented as a Wi-Fi link (see publish_wifi).
 
 --set NAME=VARIANT keeps more CenterDisplay data values at a value (dbus-send variant syntax),
 for what the car's hardware would report, e.g. GUI_audioReady=variant:boolean:true: QtCar sets
@@ -10,7 +10,9 @@ it from the car's audio DSP (AUDIO_dspState), which doesn't run here; without it
 the fireplace stay at "Audio Initializing". --copy VAPI_NAME=GUI_NAME keeps a CenterDisplay value
 at what QtCarVehicle (:4030) has, for values QtCar doesn't take over itself: VAPI_chargeAveragePower
 -> GUI_chargeAveragePower, the charge rate (mi/hr) on the cluster. --no-link: no connectivity
-values (--wifi runs: the car's ConnMan publishes them).
+values (--wifi runs: the car's ConnMan publishes them). --set-after SECONDS NAME=VARIANT: like --set,
+but only from SECONDS after the values were first published (--media-server: CONN_vpnConnected after
+the link came up, so the media library has asked for its server's address by then).
 
 --cellular: while the host's default route goes through a ModemManager modem (mmcli), the link
 is presented as cellular instead: the status bar's cell icon with the network type (LTE, 3G, E),
@@ -22,6 +24,7 @@ http://127.0.0.1:4220; no root needed); only with --cellular-only."""
 
 import argparse
 import json
+import os
 import subprocess
 import time
 import urllib.error
@@ -31,7 +34,6 @@ import urllib.request
 
 PROBE_URL = "https://connectivitycheck.gstatic.com/generate_204"
 VEHICLE_URL = "http://127.0.0.1:4030/_data_get_value_request_?name="
-DBUS_DESTINATIONS = ("com.tesla.DvServer", "com.tesla.CenterDisplay")
 
 
 def online():
@@ -63,10 +65,20 @@ def vehicle_value(name):
 
 
 class DBusValues:
-    """Model S/X: DvServer and CenterDisplay over D-Bus."""
+    """CenterDisplay over D-Bus, and DvServer on the firmware that has it (not the Model 3 2023)."""
 
     def __init__(self, rootfs):
         self.rootfs = rootfs
+        self.destinations = ["com.tesla.CenterDisplay"]
+        if os.path.isdir(os.path.join(rootfs, "etc/sv/qtcar-dvserver")):
+            self.destinations.insert(0, "com.tesla.DvServer")
+        # The Model 3 2023 has no DvServer: its SpotifyServer follows NetManager (QtCarConnMan) for the
+        # network status. Optional: it is only there when ./tesla start runs QtCarConnMan (it does,
+        # without --wifi), and the others' result must not depend on it.
+        self.optional = []
+        if "com.tesla.DvServer" not in self.destinations and \
+                os.path.isdir(os.path.join(rootfs, "etc/sv/qtcar-connman")):
+            self.optional.append("com.tesla.NetManager")
 
     def set(self, name, value):
         if isinstance(value, bool):
@@ -75,8 +87,16 @@ class DBusValues:
             variant = f"variant:int32:{value}"
         else:
             variant = f"variant:string:{value}"
+        if name.startswith(("LINK_", "CONN_")):
+            for destination in self.optional:
+                set_value(self.rootfs, destination, name, variant)
+        if name == "CONN_connectedToInternet" and self.optional:
+            # the 2023 speech recognizer checks its own copy before it opens the speech stream ("No
+            # Connectivity"); NetManager's reaches it only if it subscribed in time. Its data port, every
+            # probe (a restarted recognizer catches up); nothing listens there without --voice.
+            HttpValues("http://127.0.0.1:4280").set(name, value)
         return all([set_value(self.rootfs, destination, name, variant)
-                    for destination in DBUS_DESTINATIONS])
+                    for destination in self.destinations])
 
     def get(self, name):
         """CenterDisplay's value as text, None when it can't be read."""
@@ -229,6 +249,11 @@ def signal_bars(quality):
     return max(1, min(5, (quality + 10) // 20))
 
 
+# ModemManager's 3GPP registration state -> CONN_registrationStatus (an enum: Registered, Roaming, Denied,
+# Unknown; "searching" and "idle" are refused)
+REGISTRATION = {"home": "registered", "roaming": "roaming", "denied": "denied"}
+
+
 def modem_on_route():
     """The modem the host's default route goes through (also under a VPN), as a dict, or None."""
     interface, vpn = uplink()
@@ -245,6 +270,7 @@ def modem_on_route():
         except ValueError:
             quality = 0
         mode, network = network_type(generic.get("access-technologies", []))
+        imei = known(threegpp.get("imei")) or known(generic.get("equipment-identifier"))
         return {
             "interface": interface,
             "vpn": vpn,
@@ -254,6 +280,11 @@ def modem_on_route():
             "network": network,
             "quality": quality,
             "bars": signal_bars(quality),
+            "imei_valid": bool(imei),
+            "sim_valid": bool(known(generic.get("sim"))) and known(generic.get("sim")) != "/",
+            "registration": REGISTRATION.get(known(threegpp.get("registration-state")), "unknown"),
+            "packet_service": known(threegpp.get("packet-service-state")),
+            "state": known(generic.get("state")),
         }
     return None
 
@@ -268,12 +299,17 @@ class Cellular:
         self.data_plan = None
         self.published = {}
 
-    def set_all(self, items):
-        """Set the values; the ones that change go to the log (what QtCar was told, for reports)."""
+    def set_all(self, items, optional=False):
+        """Set the values; the ones that change go to the log (what QtCar was told, for reports).
+        optional: values not every firmware has; set each cycle, the result doesn't count."""
         changed = [f"{name}={value}" for name, value in items if self.published.get(name) != value]
         if changed:
             print("cellular values: " + ", ".join(changed), flush=True)
-        ok = all([self.values.set(*item) for item in items])
+        results = [self.values.set(*item) for item in items]
+        if optional:
+            self.published.update(item for item, done in zip(items, results) if done)
+            return True
+        ok = all(results)
         if ok:
             self.published.update(items)
         else:
@@ -303,6 +339,18 @@ class Cellular:
             items += [("LINK_wifiState", "online" if connected else "offline"),
                       ("CONN_wifiConnected", connected)]
         ok = self.set_all(items)
+        # the service menu's Connectivity page (2023 Model 3: Infotainment > Connectivity, Cell and Modem), read
+        # through QtCarServer, which takes them over from CenterDisplay. Not on every firmware: they don't count.
+        self.set_all([
+            ("LINK_cellState", "online" if modem["state"] == "connected" else "association"),
+            ("CONN_cellPSState", modem["packet_service"] or "attached"),
+            ("CONN_registrationStatus", modem["registration"]),
+            ("CONN_cellModel", modem["model"] or "Unknown"),
+            ("CONN_IMEIisValid", modem["imei_valid"]),
+            ("CONN_SIMisValid", modem["sim_valid"]),
+            ("CONN_cellSimSelection", 1),                 # "Removable": a SIM card (not the car's eSIM)
+            ("CONN_cellRoamingDisallowed", False),
+        ], optional=True)
         self.shown = True
         return ok
 
@@ -311,6 +359,7 @@ class Cellular:
         if not self.shown:
             return True
         items = [("CONN_cellConnected", False), ("CONN_cellActive", False), ("LINK_linkState", "")]
+        self.set_all([("LINK_cellState", "idle"), ("CONN_cellPSState", "detached")], optional=True)
         if self.sx and self.data_plan not in (None, "", "Full", "<invalid>"):
             items.append(("OPTION_dataPlan", self.data_plan))
         ok = self.set_all(items)
@@ -332,6 +381,8 @@ def main():
     parser.add_argument("--once", action="store_true", help="probe and publish once, then exit")
     parser.add_argument("--set", action="append", default=[], metavar="NAME=VARIANT",
                         help="keep a CenterDisplay data value, e.g. GUI_audioReady=variant:boolean:true")
+    parser.add_argument("--set-after", action="append", default=[], nargs=2, metavar=("SECONDS", "NAME=VARIANT"),
+                        help="like --set, from SECONDS after the first successful publish")
     parser.add_argument("--copy", action="append", default=[], metavar="SRC=DEST",
                         help="keep CenterDisplay value DEST at QtCarVehicle's number SRC")
     parser.add_argument("--no-link", action="store_true", help="don't publish the connectivity values")
@@ -342,12 +393,14 @@ def main():
     parser.add_argument("--http", metavar="URL",
                         help="QtCar's HTTP data values (Model 3: http://127.0.0.1:4220) instead of D-Bus")
     args = parser.parse_args()
-    if args.http and (args.set or args.copy or not args.cellular_only):
+    if args.http and (args.set or args.set_after or args.copy or not args.cellular_only):
         parser.error("--http works with --cellular-only (and without --set/--copy)")
     values = HttpValues(args.http) if args.http else DBusValues(args.rootfs)
     cellular = Cellular(values, sx=not args.http) if args.cellular or args.cellular_only else None
     link_only_cellular = args.no_link or args.cellular_only
     extra = [item.split("=", 1) for item in args.set]
+    later = [(float(sec), *item.split("=", 1)) for sec, item in args.set_after]
+    first_ok = None
     copies = [item.split("=", 1) for item in args.copy]
     last = None
     last_modem = None
@@ -382,6 +435,11 @@ def main():
                     ok = publish_wifi(values, connected) and ok
             ok = all([set_value(args.rootfs, "com.tesla.CenterDisplay", name, value)
                       for name, value in extra]) and ok
+            if ok and first_ok is None:
+                first_ok = time.monotonic()
+            if first_ok is not None:
+                ok = all([set_value(args.rootfs, "com.tesla.CenterDisplay", name, value)
+                          for sec, name, value in later if time.monotonic() - first_ok >= sec]) and ok
             for src, dest in copies:
                 value = vehicle_value(src)
                 if value is not None:

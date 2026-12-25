@@ -5,6 +5,8 @@
  * Protocol (libescalator / QEscalator): the client connects to the Unix socket /tmp/escalator and
  * sends 0xff, u32 command length, u32 input length (host order), the command ("[detached ]name
  * args...") and the input. Unless detached, it reads u32 exit code, u32 output length, the output.
+ * Firmware 2025.20.6 (profile 2025.20.6-models uses this file too): the bare command in one send(),
+ * no 0xff, no lengths, no input; the same reply.
  *
  * Table: the display checks get "ok" answers (QtCar runs --emulated and shouldn't ask, but
  * they're harmless); start-/stop- of the videos and games go to the chroot's /sbin/sv wrapper
@@ -25,6 +27,7 @@
 
 #define SOCKET_PATH "/tmp/escalator"
 #define MAX_REQUEST (1 << 20)
+#define BARE_REQUEST 65536
 
 static void logf_(const char *fmt, const char *a, const char *b)
 {
@@ -85,8 +88,9 @@ static int run_sv(const char *action, const char *service)
     return WIFEXITED(status) ? WEXITSTATUS(status) : 1;
 }
 
-/* the jobs QtCar may start and stop: "start-NAME" / "stop-NAME" (and the game launcher's
- * "start-tesla-game-NAME") -> sv start|stop JOB */
+/* the jobs QtCar may start and stop: "start-NAME" / "stop-NAME" / "restart-NAME" (and the game
+ * launcher's "start-tesla-game-NAME") -> sv start|stop JOB. The 2023 Model 3 only ever asks to
+ * restart the web apps' audio loop. */
 static const struct { const char *name, *job; } APPS[] = {
     {"fireplace", "fireplace"},
     {"dog-mode", "dog-mode"},
@@ -109,9 +113,28 @@ static const struct { const char *name, *job; } APPS[] = {
 static const char *const QUIET_OK[] = {
     "drm-status-detect", "CLUSTER_POWER", "cluster-power", "pwm-duty-cycle", "pwm-duty-cycle-gen3",
 };
-static const char *const OK[] = {"start-tesla-chromium-app", "start-valhalla",
+static const char *const OK[] = {"start-tesla-chromium-app", "stop-tesla-chromium", "start-valhalla",
     /* the car pins CPUs and pauses services for a game; QtCar exits when this fails */
     "start-game-mode", "stop-game-mode"};
+
+#ifdef APVIZ
+/* the 2023 Model 3: ./tesla start runs apviz (the car picture) itself, QtCar's requests are ok */
+static const char *const APVIZ_OK[] = {"start-apviz", "thaw-apviz", "freeze-apviz", "stop-apviz",
+    /* the service menu's Chromium: no cgroup freezer here, it keeps running */
+    "freeze-tesla-chromium-odin", "thaw-tesla-chromium-odin",
+    /* the owner's manual: its CEF moves itself between the car's net_cls cgroups through the escalator
+     * (none here); no freezer either */
+    "browser-internet-cgroup", "browser-cgroup", "qtcar-cgroup",
+    "freeze-tesla-owners-manual", "thaw-tesla-owners-manual", "freeze-tesla-beats", "thaw-tesla-beats",
+    /* TRAX's sound: the car switches the media1 path's mode for a game; nothing to switch here */
+    "set-media1-audio-mode"};
+/* the service menu: QtCarServer (com.tesla.Debug, the data values its pages read), its page server, and its
+ * Chromium with session bus and touch input */
+/* escalator name -> runit job of the external apps (qtcar-service.sh external_app) */
+static const struct { const char *name, *job; } EXTERNAL[] = {
+    {"tesla-owners-manual", "owners-manual"}, {"tesla-beats", "teslabeats"}};
+static const char *const SERVICE_UI[] = {"qtcar-carserver", "service-ui", "dbus-session-chromium-odin", "chromium-odin-input", "chromium-odin"};
+#endif
 
 static int listed(const char *word, const char *const *list, size_t n)
 {
@@ -137,6 +160,42 @@ static int handle(const char *cmd, const char **out, size_t *out_len)
     if (listed(word, QUIET_OK, sizeof QUIET_OK / sizeof QUIET_OK[0]) ||
         listed(word, OK, sizeof OK / sizeof OK[0]))
         return 0;
+#ifdef APVIZ
+    if (listed(word, APVIZ_OK, sizeof APVIZ_OK / sizeof APVIZ_OK[0]))
+        return 0;
+    /* renders the still pictures of the car (tire pressure, charging, ...) and exits */
+    if (!strcmp(word, "run-asset-gen")) {
+        logf_("%s -> sv %s", word, "start apviz-assetgen");
+        return run_sv("start", "apviz-assetgen");
+    }
+    if (!strcmp(word, "start-service-ui") || !strcmp(word, "start-tesla-chromium-odin")) {
+        logf_("%s -> sv %s", word, "start service-ui, chromium-odin");
+        int rc = 0;
+        for (size_t i = 0; i < sizeof SERVICE_UI / sizeof SERVICE_UI[0]; i++)
+            rc |= run_sv("start", SERVICE_UI[i]);
+        return rc;
+    }
+    /* CEF's child processes (tesla-cef-launcher) move into their cgroup; none here (the kit's
+     * cef_nosandbox_any.so shows them the one they asked for in /proc/self/cgroup) */
+    if (!strcmp(word, "enter-cgroup"))
+        return 0;
+    /* the external apps: the owner's manual (Controls > Service, a CEF app) and TRAX (Toybox) */
+    for (size_t i = 0; i < sizeof EXTERNAL / sizeof EXTERNAL[0]; i++) {
+        const char *name = !strncmp(word, "start-", 6) ? word + 6 : !strncmp(word, "stop-", 5) ? word + 5 : NULL;
+        if (name && !strcmp(name, EXTERNAL[i].name)) {
+            const char *action = word[2] == 'a' ? "start" : "stop";
+            logf_("%s -> sv %s", word, action);
+            return run_sv(action, EXTERNAL[i].job);
+        }
+    }
+    if (!strcmp(word, "stop-service-ui") || !strcmp(word, "stop-tesla-chromium-odin")) {
+        logf_("%s -> sv %s", word, "stop chromium-odin, service-ui");
+        int rc = 0;
+        for (size_t i = sizeof SERVICE_UI / sizeof SERVICE_UI[0]; i-- > 0;)
+            rc |= run_sv("stop", SERVICE_UI[i]);
+        return rc;
+    }
+#endif
     if (!strcmp(word, "read-dpcd")) {
         /* DisplayPortDevice::isTrained reads the lane status digits at 0xa8.. of the text
          * dump; 7 = clock recovery, equalization and symbol lock done on every lane */
@@ -147,12 +206,17 @@ static int handle(const char *cmd, const char **out, size_t *out_len)
     }
     for (size_t i = 0; i < sizeof APPS / sizeof APPS[0]; i++) {
         const char *action = NULL, *name = NULL;
-        if (!strncmp(word, "start-", 6))
+        int restart = !strncmp(word, "restart-", 8);
+        if (restart)
+            action = "start", name = word + 8;
+        else if (!strncmp(word, "start-", 6))
             action = "start", name = word + 6;
         else if (!strncmp(word, "stop-", 5))
             action = "stop", name = word + 5;
         if (action && !strcmp(name, APPS[i].name)) {
-            logf_("%s -> sv %s", word, action);
+            logf_("%s -> sv %s", word, restart ? "stop, start" : action);
+            if (restart)
+                run_sv("stop", APPS[i].job);
             return run_sv(action, APPS[i].job);
         }
     }
@@ -163,17 +227,31 @@ static void serve(int fd)
 {
     unsigned char magic;
     uint32_t hdr[2];
-    if (read_all(fd, &magic, 1) || magic != 0xff || read_all(fd, hdr, sizeof hdr) ||
-        hdr[0] == 0 || hdr[0] > MAX_REQUEST || hdr[1] > MAX_REQUEST) {
+    char *cmd, *input = NULL;
+    if (read_all(fd, &magic, 1)) {
         logf_("bad request header%s%s", "", "");
         return;
     }
-    char *cmd = calloc(1, hdr[0] + 1);
-    char *input = hdr[1] ? malloc(hdr[1]) : NULL;
-    if (!cmd || read_all(fd, cmd, hdr[0]) || (input && read_all(fd, input, hdr[1]))) {
-        free(cmd);
-        free(input);
-        return;
+    if (magic == 0xff) {
+        if (read_all(fd, hdr, sizeof hdr) || hdr[0] == 0 || hdr[0] > MAX_REQUEST || hdr[1] > MAX_REQUEST) {
+            logf_("bad request header%s%s", "", "");
+            return;
+        }
+        cmd = calloc(1, hdr[0] + 1);
+        input = hdr[1] ? malloc(hdr[1]) : NULL;
+        if (!cmd || read_all(fd, cmd, hdr[0]) || (input && read_all(fd, input, hdr[1]))) {
+            free(cmd);
+            free(input);
+            return;
+        }
+    } else {
+        /* the old framing: what follows came with the first byte, in the same send() */
+        cmd = calloc(1, BARE_REQUEST);
+        if (!cmd)
+            return;
+        cmd[0] = (char)magic;
+        ssize_t n = recv(fd, cmd + 1, BARE_REQUEST - 2, MSG_DONTWAIT);
+        (void)n;    /* a one-byte command, or the rest of it; cmd stays terminated */
     }
     int detached = !strncmp(cmd, "detached ", 9);
     const char *c = detached ? cmd + 9 : cmd;

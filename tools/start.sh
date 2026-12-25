@@ -15,6 +15,8 @@ Features (defaults from tesla.conf):
   --performance P        $(usage_wrap "$(look_names performance) (implies --vehicle)")
   --beamng               $(usage_wrap "the UI shows the car in BeamNG.drive (implies --vehicle; --gps LAT,LON: the game's world origin on the map). Install the mod: ./tesla beamng-mod")
   --beamng-bind ADDR     $(usage_wrap "where the game's packets arrive (default 127.0.0.1); 0.0.0.0: the game runs on another PC in the network (implies --beamng)")
+  --phone                $(usage_wrap "the UI follows a phone's position and speed over Wi-Fi: web page or app, pairing link and QR code with ./tesla phone (implies --vehicle; --gps LAT,LON: where the car stands before the first fix)")
+  --phone-bind ADDR      $(usage_wrap "where the phone connects (default auto: this PC's LAN address); 127.0.0.1 for a cable (adb reverse), 0.0.0.0 every interface (implies --phone)")
   --gps LAT,LON          fake GPS at a fixed position
   --gps "OPTIONS"        tesla-gps.py options: "--pos LAT,LON --to LAT,LON [--speedup 2]" drives a
                          route, "--uart /dev/ttyACM0 [--baud 9600]" passes a real receiver through
@@ -25,6 +27,7 @@ Features (defaults from tesla.conf):
   --cellular             $(usage_wrap "this PC's modem (ModemManager; NetworkManager connects it) as the car's LTE: while the PC is online over it, QtCar shows the cell icon, network type, bars and operator (auto: when there is a modem)")
   --dns "SERVERS"|host   $(usage_wrap "the chroot's DNS servers, e.g. \"1.1.1.1 9.9.9.9\"; host (default): this PC's, followed while it runs (with --wifi: the network's while QtCar is on one)")
   --voice                $(usage_wrap "Model 3: voice commands, recognized on this PC (whisper.cpp: voice/build-whisper.sh); the microphone with --audio. ./tesla voice starts one")
+  --media-server         $(usage_wrap "Model 3 2023: TuneIn in the media app (browse, search, play), through mediaserver/, a local stand-in for Tesla's media server (the station lists come from TuneIn's public directory)")
   --bluetooth            the car's Bluetooth (Broadcom stack) on this PC's adapter: phone, contacts,
                          music with --audio (BT_ADAPTER=hci0; BlueZ is stopped while it runs)
   --music DIR            DIR as a USB stick with music (Media -> USB)
@@ -44,6 +47,8 @@ Screen and access:
   --touch-device DEV     native: the touchscreen (default: found automatically)
   --native-output NAME   native: the monitor for QtCar (xrandr name; default: the primary one).
                          Other monitors are off while it runs and come back afterwards
+  --native-scale fit|stretch  native: the UI scaled to fit with black bars (fit, default) or
+                         stretched to fill the whole monitor (stretch)
   --rotate DIRECTION     native: rotate the output and touchscreen: left, right, inverted,
                          normal (default); also 90=right, 180=inverted, 270=left
   --no-gpu, --gpu        native: OpenGL in software instead of on the GPU (default: the GPU when
@@ -65,6 +70,9 @@ Other:
   --strace "SVC ..."     run these services under strace (-f -tt); the traces end up in the
                          log folder as strace-SVC.txt (debugging)
   --gdb "SVC"            run that service interactively under gdbserver on port 8888
+  --debug                log the PC's load every DEBUG_INTERVAL seconds (default 5) into the log
+                         folder's stats.log: CPU, waiting for CPU/disk, clock, temperature, memory,
+                         GPU, the busiest programs; ./tesla logs sums it up (for "it's slow")
   --dry-run              only run the checks and show what would start
   --force                start even when a check fails
 
@@ -82,13 +90,16 @@ parse_start_opts() {
         opt=$1
         case "$opt" in --*=*) val=${opt#*=}; opt=${opt%%=*}; set -- "$opt" "$val" "${@:2}" ;; esac
         case "$opt" in
-            --beamng-bind|--color|--wheels|--performance|--gps|--music|--camera|--services|--size|--viewer|--config|--strace|--gdb|--touch-device|--qtcar-args|--rotate|--dns|--mitm-cert)
+            --beamng-bind|--phone-bind|--color|--wheels|--performance|--gps|--music|--camera|--services|--size|--viewer|--config|--strace|--gdb|--touch-device|--qtcar-args|--rotate|--dns|--mitm-cert)
                 [ $# -ge 2 ] || die "$opt needs a value (./tesla start --help)" ;;
         esac
         case "$opt" in
             --beamng) set_opt BEAMNG 1 ;;
             --no-beamng) set_opt BEAMNG 0 ;;
             --beamng-bind) set_opt BEAMNG_BIND "$2"; set_opt BEAMNG 1; shift ;;
+            --phone) set_opt PHONE 1 ;;
+            --no-phone) set_opt PHONE 0 ;;
+            --phone-bind) set_opt PHONE_BIND "$2"; set_opt PHONE 1; shift ;;
             --vehicle) set_opt VEHICLE 1 ;;
             --no-vehicle) set_opt VEHICLE 0 ;;
             --color) set_opt VEHICLE_COLOR "$2"; set_opt VEHICLE 1; shift ;;
@@ -98,11 +109,16 @@ parse_start_opts() {
             --no-gps) set_opt GPS "" ;;
             --audio) set_opt AUDIO 1 ;;
             --audio-tuning) set_opt AUDIO_TUNING "$2"; shift ;;
+            --audio-lite) set_opt AUDIO_LITE "${2:?--audio-lite needs off, on, full or lean}"; shift ;;
             --bluetooth) set_opt BLUETOOTH 1 ;;
             --no-bluetooth) set_opt BLUETOOTH 0 ;;
             --wifi) set_opt WIFI 1 ;;
             --no-wifi) set_opt WIFI 0 ;;
             --cellular) set_opt CELLULAR 1 ;;
+            --debug) set_opt DEBUG 1 ;;
+            --no-debug) set_opt DEBUG 0 ;;
+            --media-server) set_opt MEDIA_SERVER 1 ;;
+            --no-media-server) set_opt MEDIA_SERVER 0 ;;
             --voice) set_opt VOICE 1 ;;
             --no-voice) set_opt VOICE 0 ;;
             --no-cellular) set_opt CELLULAR 0 ;;
@@ -126,6 +142,7 @@ parse_start_opts() {
             --gpu) set_opt GPU on ;;
             --cursor) set_opt CURSOR on ;;
             --native-output) set_opt NATIVE_OUTPUT "$2"; shift ;;
+            --native-scale) set_opt NATIVE_SCALE "$2"; shift ;;
             --rotate) set_opt ROTATE "$2"; shift ;;
             --no-cursor) set_opt CURSOR off ;;
             --no-gpu) set_opt GPU off ;;
@@ -174,6 +191,14 @@ parse_start_opts() {
     esac
     # the image's firmware (its kit profile): QtCar's screen size, the cluster (Model S/X)
     PROFILE=$(image_profile)
+    case "$AUDIO_LITE" in
+        auto) AUDIO_LITE=0 ;;                      # off until verified on a real run
+        1|on|yes|true) AUDIO_LITE=on ;;
+        0|off|no|false) AUDIO_LITE=0 ;;
+        full) ;;
+        lean) ;;                                   # the car's own reduced layout (model3-rc.aws)
+        *) die "AUDIO_LITE / --audio-lite: off, on, full or lean, not \"$AUDIO_LITE\"" ;;
+    esac
     CLUSTER_SIZE=$(profile_value "$PROFILE" cluster)
     if [ "${CONF_SRC[SIZE]}" = default ]; then
         local center
@@ -191,7 +216,31 @@ parse_start_opts() {
             -*) die "--beamng takes the game's position from the game: GPS can only be LAT,LON, not \"$GPS\"" ;;
         esac
     fi
+    PHONE=$(on "$PHONE")
+    if [ "$PHONE" = 1 ]; then
+        # the phone drives the car and its position; GPS only says where the car stands before its first fix
+        [ "$BEAMNG" = 1 ] && die "--phone and --beamng both drive the car: use one of them"
+        VEHICLE=1
+        case "$GPS" in
+            "") GPS=$PHONE_SEED ;;
+            -*) die "--phone takes the position from the phone: GPS can only be LAT,LON (where the car stands before the first fix), not \"$GPS\"" ;;
+        esac
+    fi
     VEHICLE=$(on "$VEHICLE") AUDIO=$(on "$AUDIO") BLUETOOTH=$(on "$BLUETOOTH") REMOTE=$(on "$REMOTE") RESTART=$(on "$RESTART") NAV=$(on "$NAV")
+    # what the firmware's kit profile doesn't do yet
+    if [ "$AUDIO" = 1 ] && [ "$(profile_value "$PROFILE" audio)" = false ]; then
+        warn "no sound with this firmware yet (kit profile $PROFILE)"
+        AUDIO=0
+    fi
+    MEDIA_SERVER=$(on "$MEDIA_SERVER") DEBUG=$(on "$DEBUG")
+    if [ "$MEDIA_SERVER" = 1 ] && [ "$(profile_value "$PROFILE" media_server)" != true ]; then
+        warn "no media server stand-in for this firmware (kit profile $PROFILE): only the Model 3 2023.12.1.1"
+        MEDIA_SERVER=0
+    fi
+    if [ "$VOICE" = 1 ] && [ "$(profile_value "$PROFILE" voice)" = false ]; then
+        warn "no voice commands with this firmware yet (kit profile $PROFILE)"
+        VOICE=0
+    fi
 }
 
 PIDS=()
@@ -203,9 +252,58 @@ add_pid() {
 event() {
     printf '%s %s %s\n' "$(date +%s)" "$(date +%T)" "$*" >>"$LOG_DIR/events.log"
 }
+# has_chromium: Tesla's Chromium instances for the Browser, web apps and Theater (S/X, Model 3
+# 2023), which need their touches forwarded and Theater started by host helpers
+has_chromium() {
+    case " $(profile_value "$PROFILE" services) " in *" chromium "*) return 0 ;; esac
+    return 1
+}
+# The Model 3 2023's SpotifyServer takes its network status from NetManager (QtCarConnMan): with
+# nothing publishing it the server tells Spotify's library "no connection" and every sign-in fails
+# at once ("SpConnectionLoginPassword() error: 12", "Unable to log in"). Without --wifi (which runs
+# QtCarConnMan with connman) QtCarConnMan runs alone, and host-connectivity.py publishes the host's
+# link to it. Not connmand: that would take the PC's network.
+wants_netmanager_alone() {
+    [ "$WIFI" != 1 ] || return 1
+    is_sx && return 1
+    case " $(profile_value "$PROFILE" services) " in *" qtcar-spotifyserver "*) return 0 ;; esac
+    return 1
+}
 add_service() {
     local s
     for s in "$@"; do case " $SERVICES " in *" $s "*) ;; *) SERVICES="${SERVICES:+$SERVICES }$s" ;; esac; done
+}
+
+# The sound services. The Model 3 2023 also needs media1bridge: Browser and Theater play into the "media1"
+# loopback (app_out_media1), and alsaloop copies it into AudioWeaver's media1 input. On the car audio-stack
+# starts it with audiod and it keeps running (the S/X audiod asks the escalator for it instead).
+add_audio_services() {
+    if is_sx; then add_service audiod qtcar-audiod qtcar-mediaserver
+    else
+        add_service audioweaver audiod qtcar-audiod qtcar-mediaserver
+        case " $(profile_value "$PROFILE" services) " in *" escalator-stub "*) add_service media1bridge ;; esac
+    fi
+}
+
+# The Model 3 2023's QtCarAudiod sets up the audio chain once, at its start (source, volume, EQ), and
+# doesn't retry. audiod reaches AudioWeaver ~10 s after the services start on a PC, and until then every
+# command fails ("Cannot set entertainment source"): Bluetooth audio stayed silent because the source
+# change that makes it start a2dpbridge never happened (T480, 2026-12-11). Start it when audiod has
+# AudioWeaver ("AWE version (reply=success)"); on the car AudioWeaver is up long before.
+qtcar_audiod_waits_for_awe() {
+    [ "$1" = qtcar-audiod ] || return 1
+    is_sx && return 1
+    case " $(profile_value "$PROFILE" services) " in *" escalator-stub "*) return 0 ;; esac
+    return 1
+}
+wait_for_awe() {
+    local _
+    for _ in $(seq 300); do
+        grep -qs 'AWE version (reply=success)' "$LOG_DIR/audiod.log" && return 0
+        kill -0 $$ 2>/dev/null || return 1      # ./tesla has ended: don't start it now
+        sleep 0.2
+    done
+    warn "audiod hasn't reached AudioWeaver after 60 s; starting qtcar-audiod anyway"
 }
 
 cleanup() {
@@ -217,6 +315,13 @@ cleanup() {
     [ -n "$STRACE" ] && stop_chroot_procs quiet     # strace has finished writing then
     for svc in $STRACE; do     # --strace: the traces from the chroot's /tmp
         sudo mv "$CHROOT/tmp/strace-$svc.txt" "$LOG_DIR/" 2>/dev/null && sudo chown "$(id -u):$(id -g)" "$LOG_DIR/strace-$svc.txt"
+    done
+    # the jobs QtCar started through the escalator (sv-wrapper: service menu, owner's manual, TRAX, ...)
+    # log inside the chroot's /run, which goes away with it: keep them as sv-JOB.log
+    local f
+    for f in "$CHROOT"/run/qtcar-sv/*.log; do
+        [ -e "$f" ] || continue
+        sudo cat "$f" >"$LOG_DIR/sv-$(basename "$f")" 2>/dev/null
     done
     teardown "$LOG_DIR" quiet
     say "    Logs: ${LOG_DIR#"$TESLA_DIR/"}"
@@ -237,7 +342,7 @@ car_opt() {
             case $sig in SIM_*) CAR_SIM+=("$sig=$label") ;; *) CAR_SIM+=("$sig=$i") ;; esac
             sudo python3 vehicle/qtcar-settings.py "$CHROOT/home/tesla/.Tesla/data/QtCarSettings.db" "VAPI_$name=$i" >/dev/null
             # the S/X cluster keeps its own copy
-            case $sig in SIM_*) ;; *)
+            case ${CLUSTER_SIZE:+$sig} in ""|SIM_*) ;; *)
                 sudo python3 vehicle/qtcar-settings.py --owner "$(awk -F: '$1=="qtcluster"{print $3":"$4}' "$CHROOT/etc/passwd")" \
                     "$CHROOT/home/qtcluster/.Tesla/data/QtCarClusterSettings.db" "VAPI_$name=$i" >/dev/null ;;
             esac
@@ -301,17 +406,21 @@ print_summary() {
         [ -n "$look" ] && f="$f ($look)"
     else off="$off vehicle"; fi
     if [ "$BEAMNG" = 1 ]; then f="$f, BeamNG.drive (world origin at $GPS)"
+    elif [ "$PHONE" = 1 ]; then f="$f, phone (https://$(phone_address):$PHONE_PORT/)"
     elif [ -n "$GPS" ]; then f="$f, GPS $GPS"; else off="$off gps"; fi
     if [ "$AUDIO" = 1 ]; then
-        f="$f, audio"; [ "$PROFILE" != 2026.8.3-models ] && f="$f ($AUDIO_TUNING tuning)"
+        f="$f, audio"; [ "$PROFILE" != 2026.8.3-models ] && if [ "$AUDIO_LITE" = lean ]; then f="$f (the car's reduced DSP layout)"
+        else f="$f ($AUDIO_TUNING tuning$([ "$AUDIO_LITE" != 0 ] && echo ", lite DSP: $AUDIO_LITE"))"; fi
     else off="$off audio"; fi
     if [ "$BLUETOOTH" = 1 ]; then f="$f, bluetooth ($BT_ADAPTER)"; else off="$off bluetooth"; fi
     if [ "$WIFI" = 1 ]; then f="$f, wifi"; else off="$off wifi"; fi
     if [ "$CELLULAR" = 1 ]; then f="$f, cellular"; else off="$off cellular"; fi
     if [ "$VOICE" = 1 ]; then f="$f, voice"; else off="$off voice"; fi
+    if [ "$MEDIA_SERVER" = 1 ]; then f="$f, TuneIn (media server stand-in)"; elif [ "$(profile_value "$PROFILE" media_server)" = true ]; then off="$off media-server"; fi
     if [ -n "$MUSIC" ]; then f="$f, music ${MUSIC/#$HOME/\~}"; else off="$off music"; fi
     if [ -n "$CAMERA" ]; then f="$f, camera $CAMERA"; else off="$off camera"; fi
     [ -n "$MITM_CERT" ] && f="$f, MITM CA ${MITM_CERT/#$HOME/\~}"
+    [ "$DEBUG" = 1 ] && f="$f, debug (load every ${DEBUG_INTERVAL} s in stats.log)"
     case " $SERVICES " in *" valhalla "*) f="$f, navigation" ;; *) off="$off nav" ;; esac
     info "Features  ${f#, }"
     [ -z "$off" ] || info "Off      $off  ${DIM}(./tesla start --help)$R0"
@@ -321,6 +430,15 @@ print_summary() {
             127.*|localhost) info "BeamNG    the game on this PC sends to $BEAMNG_BIND:$BEAMNG_PORT" ;;
             *) info "BeamNG    the game's PC sends to $(beamng_lan_address):$BEAMNG_PORT  (./tesla beamng-mod --zip-only --target ...)" ;;
         esac
+    fi
+    if [ "$PHONE" = 1 ]; then
+        info "Phone     open https://$(phone_address):$PHONE_PORT/ on the phone (accept the certificate once), or scan:"
+        if [ "$what" = Running ]; then
+            python3 phone/phone-bridge.py --pair --listen "$PHONE_BIND:$PHONE_PORT" ${PHONE_ARGS:-} 2>/dev/null | sed 's/^/    /'
+            [ "$WIFI" = 1 ] && info "          (with --wifi the car joins the network after this: once it has, ./tesla phone shows the right address)"
+        else
+            info "          ./tesla phone shows the link and a QR code"
+        fi
     fi
     info "Services  ${SERVICES:-none}"
     [ -n "${LOG_DIR:-}" ] && info "Logs      ${LOG_DIR#"$TESLA_DIR/"}/  (./tesla logs: summary)"
@@ -345,19 +463,22 @@ cmd_start() {
         info "all ok"
     fi
     [ "$NAV" = 1 ] && [ -n "$(image_file opt/navigon/VERSION)" ] && add_service valhalla qtcar-tmserver
+    # the spoken guidance (offline, Nuance), once navigation/install-voices.sh put voices into the image
+    if [ "$NAV" = 1 ] && [ "$AUDIO" = 1 ] && has_chromium && ! is_sx && [ -n "$(image_file opt/navigon/tm/nuance/VOICES)" ]; then
+        add_service qtcar-nuanceserver
+    fi
     if [ "$DRY_RUN" = 1 ]; then
         if [ "$VEHICLE" = 1 ]; then
             if [ "$(can_db)" = vehicle/work/can-db.json ]; then add_service qtcar-sim qtcar-vehicle; else add_service qtcar-vehicle; fi
         fi
-        if [ "$AUDIO" = 1 ]; then
-            if [ "$PROFILE" = 2026.8.3-models ]; then add_service audiod qtcar-audiod qtcar-mediaserver
-            else add_service audioweaver audiod qtcar-audiod qtcar-mediaserver; fi
-        fi
+        [ "$AUDIO" = 1 ] && add_audio_services
         [ "$BLUETOOTH" = 1 ] && add_service dbus bsa_server btd qtcar-bluetooth
         [ "$WIFI" = 1 ] && add_service dbus wpa_supplicant connman qtcar-connman
+        wants_netmanager_alone && add_service dbus qtcar-connman
         [ -n "$MUSIC" ] && add_service qtcar-mediaserver
         [ -n "$GPS" ] && add_service qtcar-gpsmanager
         [ "$VOICE" = 1 ] && add_service qtcar-speechrecognizer
+        [ "$MEDIA_SERVER" = 1 ] && add_service qtcar-mediaserver
         print_summary "Would start (--dry-run)"
         exit 0
     fi
@@ -441,6 +562,16 @@ EOF
         sudo mount --bind "/dev/$dev" "$CHROOT/dev/$dev"
     done
     sudo mount -t cgroup -o net_cls none "$CHROOT/sys/fs/cgroup/net_cls"
+    # squashfs images at the image's root, as the car's /bin/mount-all-dirsquashed mounts them (the
+    # 2023 Model 3: the owner's manual's pages, usr.tesla.UI.assets.web_content.manual.dirsquashed ->
+    # /usr/tesla/UI/assets/web_content/manual): read-only, where the mount point exists
+    local sq mp
+    for sq in "$CHROOT"/*.dirsquashed; do
+        [ -f "$sq" ] || continue
+        mp=$(basename "$sq" .dirsquashed | tr '.' '/' | sed 's/%2E/./g')
+        [ -d "$CHROOT/$mp" ] || continue
+        sudo mount -o loop,ro "$sq" "$CHROOT/$mp" || warn "couldn't mount $(basename "$sq")"
+    done
     # the chroot's syslog (/dev/log -> /tmp/log) into syslog.log; without it the messages go to
     # the text console (tools/syslog-sink.py)
     python3 tools/syslog-sink.py "$CHROOT/tmp/log" "$LOG_DIR/syslog.log" </dev/null >/dev/null 2>&1 &
@@ -451,18 +582,25 @@ EOF
     # (--size: the UI's size, the letterbox inside the panel; the S/X center display is 1200x1920)
     [ -n "${TOUCH_FROM:-}" ] && touch_args=(--from "$TOUCH_FROM" --panel "$PANEL" --size "$SIZE")
     [ -n "${TOUCH_FROM:-}" ] && touch_args+=(--rotate "$ROTATE")
+    [ -n "${TOUCH_FROM:-}" ] && [ "$NATIVE_SCALE" = stretch ] && touch_args+=(--stretch)
     sudo "$TOUCH_BIN" "${touch_args[@]}" --bind "$CHROOT/dev/input/touch" \
         >"$LOG_DIR/touch.out" 2> >(tee "$LOG_DIR/touch.err" >&2) &
     add_pid $! tesla-touch
     for _ in $(seq 100); do grep -q '^ready' "$LOG_DIR/touch.out" 2>/dev/null && break; sleep 0.1; done
     grep -q '^ready' "$LOG_DIR/touch.out" || die "tesla-touch failed to start, see $LOG_DIR/touch.err"
+    # the 2023 Model 3's apps that read touches themselves (owner's manual, release notes, tutorial) open
+    # the device QtCar makes for them as /dev/input/by-name/touch-<App>, which the car's udev creates
+    if has_chromium && ! is_sx; then
+        sudo python3 tools/input-nodes.py "$CHROOT" </dev/null >"$LOG_DIR/input-nodes.log" 2>&1 &
+        add_pid $! input-nodes
+    fi
 
     [ "$SCREEN" = native ] || start_viewer
 
     step "Services"
     # A previous Theater selection must not become Chromium's startup page on
     # the next run. QtCar writes a fresh URL when the user selects a source.
-    if [ "$PROFILE" = 2026.8.3-models ]; then
+    if has_chromium; then
         sudo rm -f "$CHROOT/run/chromium/policies/chromium-fullscreen/10-homepage.json"
     fi
     SERVICES=$(echo $SERVICES)
@@ -490,11 +628,13 @@ EOF
             # session (setsid): Ctrl+C in the terminal hit every process at once, and the S/X
             # Chromium browsers crashed (139) when their zygote and D-Bus went with them; the
             # teardown stops them in order instead.
-            sudo setsid -w chroot "$CHROOT" /usr/bin/env TESLA_MEDIA_DISPLAY="$QT_DISPLAY" \
-                TESLA_MEDIA_XAUTHORITY="${QT_XAUTH:-}" TESLA_MEDIA_SCREEN="$SCREEN" \
+            { qtcar_audiod_waits_for_awe "$svc" && { wait_for_awe || exit 0; }
+              sudo setsid -w chroot "$CHROOT" /usr/bin/env TESLA_MEDIA_DISPLAY="$QT_DISPLAY" \
+                TESLA_MEDIA_XAUTHORITY="${QT_XAUTH:-}" TESLA_MEDIA_SCREEN="$SCREEN" AUDIOD_ARGS="${AUDIOD_ARGS:-}" \
+                AWE_LAYOUT="$([ "$AUDIO_LITE" = lean ] && echo rc)" \
                 /bin/sh -c 'while :; do $2 /usr/local/bin/qtcar-service "$0" $1
                 echo "tesla: $0 exited ($?), restarting in 2 s [t=$(date +%s)]"; sleep 2; done' "$svc" "$args" "$wrap" \
-                </dev/null >"$LOG_DIR/$svc.log" 2>&1 &
+                </dev/null >"$LOG_DIR/$svc.log" 2>&1; } &
         fi
         # the others connect to the bus when they start
         if [ "$svc" = dbus ]; then
@@ -503,13 +643,18 @@ EOF
         [ "$svc" = bsa_server ] && [ "$BLUETOOTH" = 1 ] && start_bluetooth_watch
     done
     sleep 1
-    if [ "$PROFILE" = 2026.8.3-models ]; then
+    if has_chromium; then
         # QtCar only discovers Theater's X window at startup. Wait until the
         # persistent blank Chromium page exists before starting QtCar.
         for _ in $(seq 100); do
             curl -fsS --max-time 1 http://127.0.0.1:9225/json 2>/dev/null | grep -q '"type"' && break
             sleep 0.1
         done
+    fi
+    if [ "$DEBUG" = 1 ]; then
+        # --debug: the PC's load (tools/sysstats.py), from before QtCar starts until the end
+        python3 tools/sysstats.py "$LOG_DIR/stats.log" --interval "$DEBUG_INTERVAL" </dev/null 2>>"$LOG_DIR/events.log" &
+        add_pid $! sysstats
     fi
     start_helpers
     if [ -n "$CLUSTER_SIZE" ]; then
@@ -646,8 +791,8 @@ start_features() {
     set_timezone
     CAN_DB=$(can_db)
     if [ "$VEHICLE" = 1 ]; then
-        # the Model 3's firmware has a simulator (QtCarSimService) that tesla-can.py adds to; the
-        # S/X 2026 firmware has none: tesla-can.py sends all the car's messages (--all-zero)
+        # the Model 3's 2019 firmware has a simulator (QtCarSimService) that tesla-can.py adds to; the
+        # newer ones (S/X, Model 3 2023) have none: tesla-can.py sends all the car's messages (--all-zero)
         if [ "$CAN_DB" = vehicle/work/can-db.json ]; then add_service qtcar-sim qtcar-vehicle; else add_service qtcar-vehicle; fi
         # the firmware's CAN signal database, for tesla-can.py (once; needs unicorn + pyelftools)
         if [ ! -s "$CAN_DB" ]; then
@@ -663,6 +808,14 @@ start_features() {
         # with tesla-can.py running, the sim sends to it (:1235) and it forwards to qtcar-vehicle
         # (:1234), with its own signals written into the sim's frames
         [ -s vehicle/work/can-db.json ] && SIM_PORT=1235
+    elif [ "$VEHICLE" = 1 ] && ! is_sx; then
+        # the Model 3 without a simulator: tesla-can.py sends the car config (its parked preset's
+        # look unless set), so the settings DB gets the same (else QtCar restarts once)
+        car_opt exteriorColor GTW_exteriorColor "${VEHICLE_COLOR:-DeepBlue}" color
+        car_opt wheelType GTW_wheelType "${VEHICLE_WHEELS:-Stiletto20}" wheels
+        car_opt performancePackage GTW_performancePackage "${VEHICLE_PERFORMANCE:-Base}" performance
+        # premium connectivity (the preset's GTW_connectivityPackage = PREMIUM, 1)
+        sudo python3 vehicle/qtcar-settings.py "$CHROOT/home/tesla/.Tesla/data/QtCarSettings.db" VAPI_connectivityPackage=1 >/dev/null
     elif [ "$VEHICLE" = 1 ]; then
         # the S/X: tesla-can.py sends the car config (all zero = Default, Base19, Standard), so the
         # settings DB gets the same values even without options (else QtCar restarts once)
@@ -670,16 +823,21 @@ start_features() {
         car_opt wheelType GTW_wheelType "${VEHICLE_WHEELS:-Base19}" wheels
         car_opt performanceAddOn GTW_performanceAddOn "${VEHICLE_PERFORMANCE:-Standard}" performance
     fi
+    [ "$MEDIA_SERVER" = 1 ] && start_media_server
     if [ "$VOICE" = 1 ]; then
-        if [ "$PROFILE" = 2026.8.3-models ]; then
+        if is_sx; then
             # its recognizer only talks to Tesla's server (notes/voice-and-calls.md)
             warn "voice commands: Model 3 only (the 2026 S/X recognizes them on Tesla's server)"
             VOICE=0
         else
             add_service qtcar-speechrecognizer
+            # the 2023 Model 3: a gRPC client of Tesla's media server; ours is voice/speech-grpc.py (start_voice)
+            if [ "$(profile_value "$PROFILE" voice_grpc)" = true ]; then
+                settings_conf speech_rec grpc_server=127.0.0.1:8096 use_ssl=false
+            fi
         fi
     fi
-    if [ "$PROFILE" = 2026.8.3-models ]; then
+    if is_sx; then
         # the display state machine (standby when the driver leaves, the dog screen) needs the
         # car's data: without it QtCar kept the display off and ignored touches (the kit's "false")
         settings_conf display_state "enable_display_state_manager=$([ "$VEHICLE" = 1 ] && echo true || echo false)"
@@ -698,12 +856,12 @@ start_features() {
         fi
         sudo mkdir -p "$CHROOT/dev/snd" && sudo mount --bind /dev/snd "$CHROOT/dev/snd"
         snd_acl
-        if [ "$PROFILE" = 2026.8.3-models ]; then add_service audiod qtcar-audiod qtcar-mediaserver
-        else add_service audioweaver audiod qtcar-audiod qtcar-mediaserver; fi
+        add_audio_services
         audio_clock
     fi
     [ "$BLUETOOTH" = 1 ] && start_bluetooth
     [ "$WIFI" = 1 ] && start_wifi
+    wants_netmanager_alone && add_service dbus qtcar-connman
     if [ -n "$CAMERA" ]; then
         # QtCar's backup camera reads V4L2 XR24 (32 bit BGRX) from [bkcam] deviceId. ffmpeg
         # converts $CAMERA (any format, e.g. scrcpy's YU12 on v4l2loopback) into CAMERA_DEV.
@@ -723,7 +881,7 @@ start_features() {
         # the media server finds them there ([usb] media_path, kit) and indexes them. The 2026 S/X
         # looks in /mnt/media/usb-* (where its mounterd mounts them; [usb] media_path doesn't apply)
         local usb=/home/tesla/media/usb-music
-        [ "$PROFILE" = 2026.8.3-models ] && usb=/mnt/media/usb-music
+        is_sx && usb=/mnt/media/usb-music
         sudo mkdir -p "$CHROOT$usb" && sudo mount --bind -o ro "$MUSIC" "$CHROOT$usb"
         add_service qtcar-mediaserver
     fi
@@ -739,12 +897,36 @@ start_features() {
         sudo python3 vehicle/qtcar-settings.py --owner "$ids" \
             "$CHROOT/home/tesla/.Tesla/data/QtCarSettings.db" GUI_smoothGPSUpdates=false \
             -d LocationManagerDataStorage >/dev/null
+        # Routes start at TMServer's INAV_vehicleLocation. It keeps the stored value (without one,
+        # the firmware's default near Palo Alto) until the car has moved 30 m, so it needs the
+        # position now. tesla-gps.py's RawGpsKeeper does the same for GpsManager's estimate.
+        local start_pos
+        start_pos=$(gps_start_point)
+        if [ -n "$start_pos" ]; then
+            sudo python3 vehicle/qtcar-settings.py --owner "$ids" \
+                "$CHROOT/home/tesla/.Tesla/data/TMServerSettings.db" \
+                --location "INAV_vehicleLocation=$start_pos" >/dev/null
+        fi
     fi
 }
 
 # after the services: the host-side helpers
+# gps_start_point: LAT,LON where --gps starts (empty for a GPX track or a serial receiver: they
+# report their own position soon enough)
+gps_start_point() {
+    local words i
+    case "$GPS" in -*) ;; *) echo "$GPS"; return ;; esac
+    read -ra words <<<"$GPS"
+    for ((i = 0; i < ${#words[@]} - 1; i++)); do
+        case "${words[i]}" in
+            --pos) echo "${words[i + 1]}"; return ;;
+            --path) echo "${words[i + 1]//[\"\']/}"; return ;;
+        esac
+    done
+}
+
 start_helpers() {
-    if [ "$PROFILE" = 2026.8.3-models ]; then
+    if has_chromium; then
         # The offscreen media web view misses native and VNC touchscreen events.
         # Forward them through its localhost DevTools socket. The standalone Browser
         # needs X11 events so its toolbar receives taps as well as page content.
@@ -757,14 +939,21 @@ start_helpers() {
             --window-title Theater --geometry-file theater.touch-Theater-cid.geometry \
             </dev/null >"$LOG_DIR/theater-touch.log" 2>&1 &
         add_pid $! theater-touch
+        # the service menu (Model 3 2023: Chromium "ChromiumOdin", started by the escalator-stub in service mode)
+        if [ -e "$CHROOT/usr/lib/bind_car_net.so" ]; then
+            python3 tools/browser-touch.py "$CHROOT" --display "$QT_DISPLAY" \
+                --window-title ChromiumOdin --geometry-file chromium-odin.touch-ChromiumOdin-cid.geometry \
+                </dev/null >"$LOG_DIR/service-touch.log" 2>&1 &
+            add_pid $! service-touch
+        fi
         # QtCar requests Theater through the car's escalator, which is absent in
         # this chroot. Launch only fullscreen Chromium on its start/stop events.
         python3 tools/theater-control.py "$CHROOT" "$LOG_DIR/qtcar.log" \
             </dev/null >"$LOG_DIR/theater-control.log" 2>&1 &
         add_pid $! theater-control
     fi
-    if [ "$PROFILE" = 2026.8.3-models ]; then
-        # This firmware normally gets CONN_/LINK_ data values from the car's ConnMan. The
+    if is_sx || [ "$(profile_value "$PROFILE" host_link)" = true ]; then
+        # These firmwares (S/X, Model 3 2023) normally get CONN_/LINK_ data values from the car's ConnMan. The
         # chroot shares the host network instead; feed its reachability into QtCar's normal
         # data-value path (which also controls media). With --wifi, QtCarConnMan owns these values.
         # GUI_audioReady: QtCar takes it from the car's audio DSP, which doesn't run here; the
@@ -779,7 +968,13 @@ start_helpers() {
         elif [ "$CELLULAR" = 1 ]; then
             link=(--cellular)
         fi
-        [ "$VEHICLE" = 1 ] && link+=(--copy VAPI_chargeAveragePower=GUI_chargeAveragePower)
+        [ "$VEHICLE" = 1 ] && is_sx && link+=(--copy VAPI_chargeAveragePower=GUI_chargeAveragePower)
+        # --media-server: the media library plays only with the media server "available" and audio "ready"
+        # (MEDIA_sim*, what the car's DSP and media daemon would report), and asks for its token after the
+        # VPN came up (CONN_vpnConnected, Tesla's tunnel to its servers: here the stand-in on loopback)
+        [ "$MEDIA_SERVER" = 1 ] && link+=(--set MEDIA_simAudioReady=variant:boolean:true
+                                          --set MEDIA_simMediaServerAvailable=variant:boolean:true
+                                          --set-after 12 CONN_vpnConnected=variant:boolean:true)
         sudo python3 tools/host-connectivity.py "$CHROOT" "${link[@]}" --set GUI_audioReady=variant:boolean:true \
             </dev/null >"$LOG_DIR/host-connectivity.log" 2>&1 &
         add_pid $! host-connectivity
@@ -802,7 +997,7 @@ start_helpers() {
         # QtCar ignores volume changes while SPEECH_voiceRecGUIState is invalid ("Delaying volume
         # change"); the speech recognizer, not running here, would set it. Keep it at Inactive.
         # (Model 3: the S/X QtCar has no HTTP data values, its :4220 is the Spotify client's)
-        if [ "$PROFILE" != 2026.8.3-models ]; then
+        if ! is_sx; then
             ( while :; do
                 v=$(curl -s --max-time 2 --http1.0 "http://127.0.0.1:4220/_data_get_value_request_?name=SPEECH_voiceRecGUIState")
                 [ "$v" = "<invalid>" ] && curl -s --max-time 2 --http1.0 \
@@ -814,9 +1009,19 @@ start_helpers() {
             # speaker EQ): added up to stereo here that sounds hollow (comb filtering). The
             # tuning is set over its command port while it runs (AUDIO_TUNING, ./tesla audio-tuning).
             echo "$AUDIO_TUNING" >"$LOG_DIR/audio-tuning"
-            python3 tools/awe-tune.py --watch 1 --state "$LOG_DIR/audio-tuning" "$AUDIO_TUNING" \
-                </dev/null >"$LOG_DIR/awe-tune.log" 2>&1 &
-            add_pid $! awe-tune
+            if [ "$AUDIO_LITE" = lean ]; then
+                # the car's reduced layout (model3-rc.aws) has no speaker EQ or delays to tune
+                event "audio: lean layout (model3-rc.aws), no tuning stages"
+            else
+                lite=()
+                if [ "$AUDIO_LITE" != 0 ]; then
+                    lite=(--lite "$CHROOT/opt/audioweaver/model3.aws" --lite-level "$AUDIO_LITE")
+                    [ "$VOICE" = 1 ] && lite+=(--voice)
+                fi
+                python3 tools/awe-tune.py --watch 1 --state "$LOG_DIR/audio-tuning" "${lite[@]}" "$AUDIO_TUNING" \
+                    </dev/null >"$LOG_DIR/awe-tune.log" 2>&1 &
+                add_pid $! awe-tune
+            fi
         fi
         # AudioWeaver's 8-channel amplifier output (amp M), mixed to host stereo. The 2026 S/X mixes
         # the Chromium, Browser, game and Bluetooth loopbacks of the "virtual" card into it too and
@@ -824,26 +1029,57 @@ start_helpers() {
         # M, 9-16 = amp S. Its speakers (test tones, sandbox; the base audio type): left M4 + S4,
         # right M2 + M6, center M8; the odd channels stay silent.
         local remix=$AUDIO_REMIX
-        [ "$PROFILE" = 2026.8.3-models ] && [ "${CONF_SRC[AUDIO_REMIX]}" = default ] &&
+        is_sx && [ "${CONF_SRC[AUDIO_REMIX]}" = default ] &&
             remix="4v0.5,12v0.5,8v0.35 2v0.5,6v0.5,8v0.35"
+        # the car's reduced layout (lean) sends the same full-range signal to every speaker channel
+        # (the full one splits tweeter/woofer bands): four channels at 0.5 each are +6 dB and clip
+        [ "$AUDIO_LITE" = lean ] && [ "${CONF_SRC[AUDIO_REMIX]}" = default ] &&
+            remix="1v0.25,4v0.25,5v0.25,7v0.25 1v0.25,2v0.25,6v0.25,8v0.25"
         amp() {
             arecord -q -D "hw:CARD=model3,DEV=1,SUBDEV=$1" -f S32_LE -c 8 -r 48000 -t raw \
                 --period-size=192 --buffer-size=3072
         }
         ( while :; do
-            if [ "$PROFILE" = 2026.8.3-models ]; then
+            dump=; [ -n "${AUDIO_DUMP:-}" ] && dump="$AUDIO_DUMP-$(date +%H%M%S)"
+            if is_sx; then
                 # +18 dB with a limiter: the amplifier outputs are quiet (a half-scale tone at UI volume
                 # 38 %: -36 dBFS, 100 %: -6), and with the UI turned up to compensate the media drowned
                 # the chimes, which play at fixed levels (lock 0.01, turn signal 0.007; tick -42 dBFS)
                 sox -q -M -t raw -e signed -b 32 -c 8 -r 48000 <(amp 0) -t raw -e signed -b 32 -c 8 -r 48000 <(amp 1) \
                     -t raw -e signed -b 16 -c 2 - remix -m $remix gain -l 18
             else
-                amp 0 | sox -q -t raw -e signed -b 32 -c 8 -r 48000 - -t raw -e signed -b 16 -c 2 - remix -m $remix
+                if [ -n "${AUDIO_DUMP:-}" ]; then
+                    # debugging: the first 150 s of AudioWeaver's 8 channels (S32_LE) and of the stereo
+                    # sent to the speakers (S16_LE), as ${AUDIO_DUMP}-HHMMSS-8ch.raw / -2ch.raw (one pair per pipeline start, empty ones removed), 48 kHz
+                    amp 0 | tee --output-error=warn-nopipe >(head -c 230400000 >"$dump-8ch.raw") |
+                        sox -q -t raw -e signed -b 32 -c 8 -r 48000 - -t raw -e signed -b 16 -c 2 - remix -m $remix |
+                        tee --output-error=warn-nopipe >(head -c 28800000 >"$dump-2ch.raw")
+                else
+                    amp 0 | sox -q -t raw -e signed -b 32 -c 8 -r 48000 - -t raw -e signed -b 16 -c 2 - remix -m $remix
+                fi
             fi | play_stereo
+            [ -n "$dump" ] && for f in "$dump"-*.raw; do [ -s "$f" ] || command rm -f "$f"; done
             echo "tesla: audio pipeline exited, restarting in 2 s [t=$(date +%s)]"
             sleep 2
           done ) </dev/null >"$LOG_DIR/audio.log" 2>&1 &
         add_pid $! audio
+        # Real-time priority for the audio chain (AUDIO_RT=0 turns it off). The chain works in 4 ms
+        # periods (audiod, AudioWeaver, the host's arecord/sox/pw-play): on a busy PC, e.g. software
+        # rendering at full CPU, a process that wakes up late leaves a period of digital silence
+        # (heard as "crunchy" sound; seen in a recording as 3-7 ms gaps 30-50 times a second at
+        # load 8 on 8 cores). The car runs audiod with real-time threads; here they stay at normal
+        # priority. Threads are picked up again every 2 s: audiod and the pipeline restart.
+        if [ "${AUDIO_RT:-1}" = 1 ]; then
+            ( while sleep 2; do
+                pids=$(pgrep -x 'audiod|arecord|sox|pw-play'; pgrep -f '[A]WE_command_line_tesla')
+                pids=$(echo $pids | tr ' ' ',')
+                [ -n "$pids" ] || continue
+                tids=$(ps -L -o tid=,cls= -p "$pids" 2>/dev/null | awk '$2 == "TS" {print $1}')
+                [ -n "$tids" ] || continue
+                sudo -n sh -c 'p=$1; shift; for t; do chrt -f -p "$p" "$t"; done' sh "${AUDIO_RT_PRIO:-20}" $tids 2>/dev/null
+              done ) </dev/null >/dev/null 2>&1 &
+            add_pid $! audio-rt
+        fi
     fi
     if [ "$VOICE" = 1 ]; then
         start_voice
@@ -877,7 +1113,9 @@ start_helpers() {
           done ) </dev/null >"$LOG_DIR/camera.log" 2>&1 &
         add_pid $! camera
     fi
-    # the arcade's game windows: the car has no window manager, a desktop has one (native screen);
+    # the arcade's game windows, the videos (dog mode, fireplace), TRAX and the service menu's Chromium
+    # (ChromiumOdin: inside a window manager's frame it stayed white): the car has no window manager,
+    # a desktop has one (native screen);
     # on Xvfb it only gives MAME the keyboard focus for QtCar's XTest keys
     # (and hides the desktop's mouse cursor, as on the car: with a touchscreen, or CURSOR=off)
     local hide=()
@@ -887,13 +1125,21 @@ start_helpers() {
             auto) [ -n "${TOUCH_FROM:-}" ] && hide=(--hide-cursor) ;;
         esac
     fi
-    DISPLAY=$QT_DISPLAY python3 tools/game-windows.py --tidk "$CHROOT/tmp/games/cobalt/tidk" "${hide[@]}" \
+    DISPLAY=$QT_DISPLAY python3 tools/game-windows.py --top cobalt,ChromiumOdin --adopt ChromiumOdin --tidk "$CHROOT/tmp/games/cobalt/tidk" \
+        --videos "$CHROOT/tmp/video-windows" --app "TeslaBeats=$CHROOT/tmp/games/tidk/teslabeats/tidk.vars" \
+        "${hide[@]}" \
         </dev/null >"$LOG_DIR/game-windows.log" 2>&1 &
     add_pid $! game-windows
     if [ "$BEAMNG" = 1 ]; then
-        python3 beamng/beamng-bridge.py --listen "$BEAMNG_BIND:$BEAMNG_PORT" --anchor "$GPS" \
+        TESLA_QTCAR_DB="$CHROOT/home/tesla/.Tesla/data/QtCarSettings.db" \
+            python3 beamng/beamng-bridge.py --listen "$BEAMNG_BIND:$BEAMNG_PORT" --anchor "$GPS" \
             </dev/null >"$LOG_DIR/beamng.log" 2>&1 &
         add_pid $! beamng-bridge
+    elif [ "$PHONE" = 1 ]; then
+        TESLA_QTCAR_DB="$CHROOT/home/tesla/.Tesla/data/QtCarSettings.db" \
+            python3 phone/phone-bridge.py --listen "$PHONE_BIND:$PHONE_PORT" --seed "$GPS" ${PHONE_ARGS:-} \
+            </dev/null >"$LOG_DIR/phone.log" 2>&1 &
+        add_pid $! phone-bridge
     elif [ -n "$GPS" ]; then
         local gps_args
         case "$GPS" in -*) read -ra gps_args <<<"$GPS" ;; *) gps_args=(--pos "$GPS") ;; esac
@@ -1074,16 +1320,31 @@ start_screen_native() {
             die "could not rotate $NATIVE_OUT $ROTATE (xrandr); the display will be restored"
     fi
     if [ "${logical_w}x${logical_h}" != "$SIZE" ]; then
+        # NATIVE_SCALE=stretch: the whole panel, each axis on its own (the UI's proportions change)
         tf=$(python3 -c "
-uw, uh, pw, ph = $ui_w, $ui_h, $logical_w, $logical_h
-s = max(uw / pw, uh / ph)                      # framebuffer pixels per panel pixel
-print('%f,0,%f,0,%f,%f,0,0,1' % (s, -(pw - uw / s) / 2 * s, s, -(ph - uh / s) / 2 * s))")
+uw, uh, pw, ph, stretch = $ui_w, $ui_h, $logical_w, $logical_h, '$NATIVE_SCALE' == 'stretch'
+if stretch:
+    print('%f,0,0,0,%f,0,0,0,1' % (uw / pw, uh / ph))
+else:
+    s = max(uw / pw, uh / ph)                      # framebuffer pixels per panel pixel
+    print('%f,0,%f,0,%f,%f,0,0,1' % (s, -(pw - uw / s) / 2 * s, s, -(ph - uh / s) / 2 * s))")
         DISPLAY=$NATIVE_DISPLAY xrandr --output "$NATIVE_OUT" --fb "$SIZE" --transform "$tf" 2>/dev/null
-        info "$NATIVE_OUT is $PANEL ($ROTATE): the UI ($SIZE) is scaled to fit, with black bars"
+        if [ "$NATIVE_SCALE" = stretch ]; then
+            info "$NATIVE_OUT is $PANEL ($ROTATE): the UI ($SIZE) is stretched to fill it"
+        else
+            info "$NATIVE_OUT is $PANEL ($ROTATE): the UI ($SIZE) is scaled to fit, with black bars"
+        fi
     elif [ "$ROTATE" != normal ]; then
         DISPLAY=$NATIVE_DISPLAY xrandr --fb "$SIZE" 2>/dev/null
     fi
     DISPLAY=$NATIVE_DISPLAY xset s off -dpms 2>/dev/null
+    # XFCE's compositor: it draws QtCar's full-screen window directly (unredirected), and the windows of
+    # TRAX, the videos and the arcade above it then don't show; off for the run (back at the end)
+    if pgrep -x xfwm4 >/dev/null && command -v xfconf-query >/dev/null &&
+        [ "$(DISPLAY=$NATIVE_DISPLAY xfconf-query -c xfwm4 -p /general/use_compositing 2>/dev/null)" = true ]; then
+        DISPLAY=$NATIVE_DISPLAY xfconf-query -c xfwm4 -p /general/use_compositing -s false &&
+            echo "XFWM_COMPOSITING=1" >>"$LOG_DIR/state" && info "XFCE's compositor off while QtCar runs"
+    fi
     # QtCar (user tesla in the chroot) needs the session's X cookie
     local cookie=$CHROOT/tmp/qtcar-xauth
     sudo rm -f "$cookie"
@@ -1145,10 +1406,10 @@ start_cluster_screen() {
     info "cluster: VNC port $((VNC_PORT + 1)) (localhost$( [ "$REMOTE" = 1 ] && echo ", password"))"
 }
 
-# OpenGL on the GPU (GPU=auto|on|off): the kit has Mesa 18's i965 for Intel GPUs. QtCar (user
-# tesla, uid 1111 in the chroot) and the arcade games (cobalt 1226, mame 1980; in software they
-# run at a few frames a second and miss short taps) get /dev/dri and access to its nodes; removed
-# again at the end.
+# OpenGL on the GPU (GPU=auto|on|off): the kit has Mesa 18's i965 for Intel GPUs. QtCar, the
+# arcade games (in software they run at a few frames a second and miss short taps) and the other
+# users that draw (GPU_UIDS: TRAX, the owner's manual, the videos, ...; without access TRAX found no
+# EGL configuration and crashed) get /dev/dri and access to its nodes; removed again at the end.
 native_gpu() {
     QT_GL=software QT_GL_DRIVER=""
     [ "$GPU" = off ] && { info "OpenGL: software (--no-gpu)"; return; }
@@ -1177,7 +1438,7 @@ native_gpu() {
     sudo mkdir -p "$CHROOT/dev/dri" && sudo mount --bind /dev/dri "$CHROOT/dev/dri" || return
     local f
     for f in /dev/dri/card* /dev/dri/renderD*; do
-        sudo setfacl -m u:1111:rw,u:1226:rw,u:1980:rw "$f" && echo "ACL=$f" >>"$LOG_DIR/state"
+        sudo setfacl -m "$(printf 'u:%s:rw,' $GPU_UIDS | sed 's/,$//')" "$f" && echo "ACL=$f" >>"$LOG_DIR/state"
     done
     QT_GL=hardware QT_GL_DRIVER=$driver
     info "OpenGL: GPU ($name, $driver)"
@@ -1218,6 +1479,30 @@ start_viewer() {
 
 }
 
+# The media server stand-in (MEDIA_SERVER=1, Model 3 2023.12.1.1): QtCar's media library fetches
+# /media/media_server_configs.json from the "mothership" host and then talks protobuf to the server
+# in it. mediaserver/media_server.py answers on 127.0.0.1:4567 (the schemas are carved from the
+# chroot's own library, mediaserver/work/); the host name is pointed at it through a bind-mounted
+# copy of the chroot's /etc/hosts (gone with the run), and the library's waits shortened in
+# settings.conf so the token and configs come within seconds. No request goes to Tesla.
+MEDIA_HOST=mothership.vn.teslamotors.com
+start_media_server() {
+    local hosts=$LOG_DIR/hosts
+    python3 mediaserver/media_server.py --rootfs "$CHROOT" --port 4567 </dev/null >"$LOG_DIR/mediaserver.log" 2>&1 &
+    add_pid $! media-server
+    for _ in $(seq 50); do grep -q '^[0-9:]* listening' "$LOG_DIR/mediaserver.log" 2>/dev/null && break; sleep 0.1; done
+    grep -q 'listening' "$LOG_DIR/mediaserver.log" || { warn "media server: didn't start, see mediaserver.log"; return; }
+    # with the web apps' name, which media-webapp-server adds itself where /etc/hosts is writable: it
+    # exited at its failed write and restarted every 2 s
+    { cat "$CHROOT/etc/hosts"; echo "127.0.0.1 $MEDIA_HOST"
+      grep -q 'firmware-media\.vn\.teslamotors\.com' "$CHROOT/etc/hosts" ||
+          echo "127.0.0.1 firmware-media.vn.teslamotors.com"; } >"$hosts"
+    sudo mount --bind -o ro "$hosts" "$CHROOT/etc/hosts" || warn "media server: couldn't point $MEDIA_HOST at it"
+    settings_conf tesla jwt_request_max_seconds=8 auth_wait_seconds=2 auth_retry_seconds=5
+    add_service qtcar-mediaserver
+    event "media-server: TuneIn through 127.0.0.1:4567 ($MEDIA_HOST)"
+}
+
 # Voice commands (Model 3, VOICE=1): the speech recognizer streams a command to the kit's
 # local URL (speech-local-*), voice/voice-server.py recognizes it with whisper.cpp; QtCar turns
 # the text into the command. With --audio the PC's microphone goes into AudioWeaver's mic inputs:
@@ -1234,8 +1519,19 @@ start_voice() {
     else
         args=(--model "$model")
     fi
-    python3 voice/voice-server.py "${args[@]}" </dev/null >"$LOG_DIR/voice.log" 2>&1 &
-    add_pid $! voice-server
+    if [ "$(profile_value "$PROFILE" voice_grpc)" = true ]; then
+        # 2023 Model 3: the recognizer streams Ogg Opus over gRPC (Media/Speech); the stand-in needs the h2
+        # package (voice/setup-speech-grpc.sh) and the car's message schemas (carved from the image)
+        if [ -x voice/work/venv/bin/python ]; then
+            voice/work/venv/bin/python voice/speech-grpc.py --rootfs "$CHROOT" "${args[@]}" </dev/null >"$LOG_DIR/voice.log" 2>&1 &
+            add_pid $! speech-grpc
+        else
+            warn "voice commands: run voice/setup-speech-grpc.sh once (the 2023 recognizer talks gRPC)"
+        fi
+    else
+        python3 voice/voice-server.py "${args[@]}" </dev/null >"$LOG_DIR/voice.log" 2>&1 &
+        add_pid $! voice-server
+    fi
     if [ "$AUDIO" = 1 ]; then
         ( while :; do
             rec_mono | sox -q -t raw -e signed -b 16 -c 1 -r 48000 - -t raw -e signed -b 32 -c 8 -r 48000 - \
@@ -1305,7 +1601,9 @@ snd_acl() {
 audio_clock() {
     local res card
     res=$(sed -n 's/^G0:.*: *\([0-9.]*\)us.*/\1/p' /proc/asound/timers 2>/dev/null | cut -d. -f1)
-    [ -n "$res" ] && [ "$res" -gt 1000 ] || return 0
+    # AUDIO_CLOCK=hr: also on a 1000 Hz tick (1 ms steps), where the 2023 firmware's audio chain still lost
+    # about a third of the sound (24-frame holes, laptop with Fedora, HZ=1000)
+    [ -n "$res" ] && { [ "$res" -gt 1000 ] || [ "${AUDIO_CLOCK:-auto}" = hr ]; } || return 0
     card=$(awk '$2 == "[model3" {print $1}' /proc/asound/cards)
     [ -n "$card" ] || return 0
     grep -q '^ *[0-9]* \[hrclock' /proc/asound/cards ||
@@ -1355,21 +1653,29 @@ start_bluetooth() {
     [ -d "/sys/class/bluetooth/hci$dev" ] || { warn "no Bluetooth adapter hci$dev, no Bluetooth"; BLUETOOTH=0; return; }
     if systemctl is-active -q bluetooth 2>/dev/null; then
         sudo systemctl stop bluetooth && echo "BT_RESTORE=hci$dev" >>"$LOG_DIR/state"
+        # bluetooth.service has BusName=org.bluez: as soon as anything on the desktop talks to BlueZ
+        # (Bluedevil, the audio stack) D-Bus starts it again, within a second of the stop. It then
+        # takes hci0 from the bridge (T480, 2026-12-11: the bridge died, the radio ended up
+        # soft-blocked and gone from USB). A runtime mask (gone at reboot) keeps it down; unmasked by
+        # restore_bluetooth.
+        sudo systemctl mask --runtime bluetooth 2>/dev/null
         info "bluetooth: BlueZ stopped while it runs (the adapter belongs to the car's stack)"
     fi
+    # a radio left soft-blocked by an earlier run (or the desktop) is not on USB at all
+    sudo rfkill unblock bluetooth 2>/dev/null && sleep 1
     # the adapter's USB port, to power-cycle it if it hangs (see restore_bluetooth)
     local port
     port=$(readlink -f "/sys/class/bluetooth/hci$dev/device/../port" 2>/dev/null)
     [ -e "$port/disable" ] && echo "BT_USBPORT=$port" >>"$LOG_DIR/state"
     local bridge_args=()
     [ "${BT_TRACE:-0}" = 1 ] && bridge_args+=(-v)
-    # The 2026 LGIT/BSA stack expects successful Broadcom vendor setup before it
-    # permits inquiry. A non-Broadcom adapter cannot run those commands; answer
+    # The newer LGIT/BSA stack (S/X, Model 3 2023: its btd run script names the stack)
+    # expects successful Broadcom vendor setup before it permits inquiry. A non-Broadcom adapter cannot run those commands; answer
     # them at the serial bridge while leaving the adapter's standard HCI intact.
     # Keep an override for diagnosing other adapters or stack revisions.
     local emulate_vendor=${BT_EMULATE_VENDOR_SUCCESS:-auto}
     if [ "$emulate_vendor" = auto ]; then
-        [ "$PROFILE" = 2026.8.3-models ] && emulate_vendor=1 || emulate_vendor=0
+        grep -qs 'btd stack-' "$CHROOT/etc/sv/btd/run" && emulate_vendor=1 || emulate_vendor=0
     fi
     [ "$emulate_vendor" = 1 ] && bridge_args+=(--emulate-vendor-success)
     sudo python3 bluetooth/hci-bridge.py --dev "$dev" --link "$LOG_DIR/bt-tty" "${bridge_args[@]}" >"$LOG_DIR/bt-bridge.log" 2>&1 &
@@ -1379,7 +1685,11 @@ start_bluetooth() {
     [ -n "$tty" ] || { warn "the Bluetooth bridge didn't start, see bt-bridge.log"; BLUETOOTH=0; return; }
     sudo touch "$CHROOT/dev/ttyS0" && sudo mount --bind "$tty" "$CHROOT/dev/ttyS0"
     add_service dbus bsa_server btd qtcar-bluetooth
-    [ "$AUDIO" = 1 ] && [ "$PROFILE" != 2026.8.3-models ] && add_service a2dpbridge
+    # on the newer firmware QtCarAudiod starts it itself, through the escalator stub
+    case " $(profile_value "$PROFILE" services) " in
+        *" escalator-stub "*) ;;
+        *) [ "$AUDIO" = 1 ] && add_service a2dpbridge ;;
+    esac
 }
 
 # The BSA server (both firmwares) can terminate itself after a controller reset and the

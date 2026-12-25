@@ -21,6 +21,7 @@ ${B}./tesla$R0 COMMAND [options]
   services           the firmware services that can be started (--services / SERVICES=)
   voice [stop]       a voice command (Model 3, started with --voice): listen until a pause, or stop
   audio-tuning [T]   the running Model 3's sound tuning: flat, cabin or car (without T: which one)
+  phone [...]        the pairing link, token and QR code for --phone (the phone's position); phone --help
   beamng-mod [...]   install the game's part for --beamng into BeamNG.drive; beamng-mod --help
   build-image [...]  create or update the patched image (patch kit + maps); build-image --help
   build-stick [...]  a bootable USB stick that starts QtCar (your own use only); build-stick --help
@@ -174,6 +175,11 @@ case "$cmd" in
             flat|cabin|car) echo "$1" >"$f"; say "audio tuning: $1" ;;
             *) die "audio-tuning: flat, cabin or car" ;;
         esac ;;
+    phone)
+        # the same bridge code as ./tesla start --phone: link, certificate fingerprint, token, QR code
+        load_config "$CONFIG_ARG"
+        # shellcheck disable=SC2086
+        exec python3 phone/phone-bridge.py --pair --listen "$PHONE_BIND:$PHONE_PORT" $PHONE_ARGS "$@" ;;
     beamng-mod) exec python3 beamng/install-mod.py "$@" ;;
     build-image) load_config "$CONFIG_ARG"; . tools/build-image.sh; cmd_build_image "$@" ;;
     build-stick) load_config "$CONFIG_ARG"; . tools/build-stick.sh; cmd_build_stick "$@" ;;

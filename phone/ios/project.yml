@@ -1,0 +1,22 @@
+# XcodeGen (https://github.com/yonaskolb/XcodeGen): `xcodegen generate` makes TeslaPhone.xcodeproj.
+# Without it: Xcode > File > New > Project > iOS App (SwiftUI), delete its Swift files, add TeslaPhone/*.swift and
+# Info.plist (see README.md).
+name: TeslaPhone
+options:
+  bundleIdPrefix: dev.teslamcu
+  deploymentTarget:
+    iOS: "16.0"
+targets:
+  TeslaPhone:
+    type: application
+    platform: iOS
+    sources: [TeslaPhone]
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: dev.teslamcu.phone
+        INFOPLIST_FILE: TeslaPhone/Info.plist
+        GENERATE_INFOPLIST_FILE: NO
+        SWIFT_VERSION: "5.9"
+        TARGETED_DEVICE_FAMILY: "1"
+        # set your own team (Signing & Capabilities); a free Apple ID works for your own phone, 7 days at a time
+        DEVELOPMENT_TEAM: ""

@@ -221,7 +221,7 @@ class Recognizer:
 
     def decoder(self, ctype):
         """ffmpeg: the car's audio on stdin -> 16 kHz S16 mono on stdout, as it arrives"""
-        fmt = ["-f", "amr"] if "amr" in ctype else []
+        fmt = ["-f", "amr"] if "amr" in ctype else ["-f", "ogg"] if "ogg" in ctype else []
         return subprocess.Popen(["ffmpeg", "-hide_banner", "-loglevel", "error", "-probesize", "32",
                                  "-analyzeduration", "0", "-fflags", "nobuffer", *fmt, "-i", "pipe:0",
                                  "-f", "s16le", "-ac", "1", "-ar", "16000", "-flush_packets", "1", "pipe:1"],
@@ -262,6 +262,78 @@ class Recognizer:
         dec = self.decoder(ctype)
         out, _ = dec.communicate(audio)
         return self.pcm(out, lang)
+
+
+class Listener:
+    """One command whose audio arrives in pieces: decoded and endpointed as it comes. on_text(text
+    or None) is called once: when the speech has ended, when nobody spoke, or at close()."""
+
+    def __init__(self, rec, args, ctype, lang, on_text):
+        self.rec, self.args, self.lang, self.on_text = rec, args, lang, on_text
+        self.dec = rec.decoder(ctype)
+        self.ep = Endpointer(args)
+        self.pcm = bytearray()
+        self.t0 = time.monotonic()
+        self.ended = False              # recognition started, or the command was dropped
+        self.lock = threading.Lock()
+        self.reader = threading.Thread(target=self.read, daemon=True)
+        self.reader.start()
+
+    def claim(self):
+        with self.lock:
+            first, self.ended = not self.ended, True
+            return first
+
+    def finish(self, why):
+        try:
+            self.on_text(self.rec.pcm(bytes(self.pcm), self.lang, self.ep, why))
+        except Exception as e:          # never leave the answer hanging
+            log("recognition failed:", e)
+            self.on_text(None)
+
+    def start(self, why):
+        if self.claim():
+            threading.Thread(target=self.finish, args=(why,), daemon=True).start()
+
+    def read(self):
+        ep = self.ep
+        while True:
+            frame = self.dec.stdout.read(Endpointer.FRAME)
+            if not frame:
+                return
+            if self.ended:
+                continue                # keep ffmpeg's pipe drained until the upload stops
+            self.pcm.extend(frame)
+            if ep.feed(frame):
+                self.start(f", end after {ep.secs(ep.end - ep.start):.1f} s")
+            elif (len(self.pcm) >= self.args.vad_wait * 32000 and ep.start is None and
+                  not ep.found(ep.floor + self.args.vad_db, len(ep.levels))):
+                self.start(", nothing in the first seconds")     # "try again" now, not after the car's limit
+
+    def write(self, data):
+        try:
+            self.dec.stdin.write(data)
+            self.dec.stdin.flush()
+            return True
+        except (BrokenPipeError, ValueError):
+            return False
+
+    def close(self, abort=False):
+        """the upload ended (abort: the car gave up, no answer wanted)"""
+        if abort:
+            self.claim()
+        try:
+            self.dec.stdin.close()
+        except BrokenPipeError:
+            pass
+        self.reader.join(5)
+        self.dec.kill()
+        self.dec.wait()
+        ep = self.ep
+        if self.claim():                # the upload ended first (the button let go, the car's limit)
+            if ep.start is None and ep.levels:
+                ep.found(ep.floor + self.args.vad_db, len(ep.levels))
+            self.finish(f", upload ended after {time.monotonic() - self.t0:.1f} s")
 
 
 class Handler(http.server.BaseHTTPRequestHandler):
@@ -306,61 +378,17 @@ class Handler(http.server.BaseHTTPRequestHandler):
     def stream_up(self, s, ctype, lang):
         """Decode while the car uploads; answer as soon as the speech has ended (the answer on
         the down request ends the car's recording), else when the upload ends."""
-        rec = self.recognize
-        dec = rec.decoder(ctype)
-        ep = Endpointer(self.server.args)
-        pcm = bytearray()
-        t0 = time.monotonic()
-
-        def finish(why):
-            try:
-                s.finish(rec.pcm(bytes(pcm), lang, ep, why))
-            except Exception as e:      # never leave the down request hanging
-                log("recognition failed:", e)
-                s.finish(None)
-
-        def read():
-            ended = False
-            while True:
-                frame = dec.stdout.read(Endpointer.FRAME)
-                if not frame:
-                    return
-                if ended:
-                    continue            # keep ffmpeg's pipe drained until the upload stops
-                pcm.extend(frame)
-                if ep.feed(frame):
-                    ended = True
-                    threading.Thread(target=finish, args=(f", end after {ep.secs(ep.end - ep.start):.1f} s",),
-                                     daemon=True).start()
-                elif (len(pcm) >= self.server.args.vad_wait * 32000 and ep.start is None and
-                      not ep.found(ep.floor + self.server.args.vad_db, len(ep.levels))):
-                    ended = True        # nobody spoke: "try again" now, not after the car's limit
-                    threading.Thread(target=finish, args=(", nothing in the first seconds",), daemon=True).start()
-
-        reader = threading.Thread(target=read, daemon=True)
-        reader.start()
+        listener = Listener(self.recognize, self.server.args, ctype, lang, s.finish)
         first = True
         try:
             for c in self.chunks():
                 if first and "amr" in ctype and not c.startswith(b"#!AMR\n"):
                     c = b"#!AMR\n" + c         # amrnbenc's frames, without the file header
                 first = False
-                try:
-                    dec.stdin.write(c)
-                    dec.stdin.flush()
-                except BrokenPipeError:
+                if not listener.write(c):
                     break
         finally:
-            try:
-                dec.stdin.close()
-            except BrokenPipeError:
-                pass
-            reader.join(5)
-            dec.kill()
-        if not s.done:                  # the upload ended first (the button let go, the car's limit)
-            if ep.start is None and ep.levels:
-                ep.found(ep.floor + self.server.args.vad_db, len(ep.levels))
-            finish(f", upload ended after {time.monotonic() - t0:.1f} s")
+            listener.close()
 
     def reply(self, data, ctype="application/json; charset=utf-8", code=200):
         self.send_response(code)
@@ -400,6 +428,23 @@ class Handler(http.server.BaseHTTPRequestHandler):
         pass
 
 
+def find_whisper(a, prog):
+    """check ffmpeg; unless --fake, resolve a.whisper, a.whisper_server and a.model"""
+    if not shutil.which("ffmpeg"):
+        sys.exit(f"{prog}: ffmpeg is needed (it decodes the car's audio)")
+    if a.fake is None:
+        built = os.path.join(HERE, "work/whisper.cpp/build/bin/whisper-cli")
+        a.whisper = a.whisper or (built if os.access(built, os.X_OK) else shutil.which("whisper-cli"))
+        if not a.whisper:
+            sys.exit(f"{prog}: no whisper-cli: run voice/build-whisper.sh (or install whisper.cpp)")
+        ws = a.whisper_server or os.path.join(os.path.dirname(a.whisper), "whisper-server")
+        a.whisper_server = None if a.no_server or not os.access(ws, os.X_OK) else ws
+        if not os.path.exists(a.model):
+            a.model = os.path.join(HERE, "work/models", f"ggml-{a.model}.bin")
+        if not os.path.exists(a.model):
+            sys.exit(f"{prog}: no model {a.model}: run voice/build-whisper.sh")
+
+
 def main():
     ap = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
     ap.add_argument("--port", type=int, default=int(os.environ.get("VOICE_PORT", 8097)))
@@ -422,19 +467,7 @@ def main():
     ap.add_argument("--timeout", type=float, default=40, help="how long an answer waits for its audio (s)")
     ap.add_argument("--fake", metavar="TEXT", help="answer every command with TEXT (testing without whisper)")
     a = ap.parse_args()
-    if not shutil.which("ffmpeg"):
-        sys.exit("voice-server: ffmpeg is needed (it decodes the car's AMR audio)")
-    if a.fake is None:
-        built = os.path.join(HERE, "work/whisper.cpp/build/bin/whisper-cli")
-        a.whisper = a.whisper or (built if os.access(built, os.X_OK) else shutil.which("whisper-cli"))
-        if not a.whisper:
-            sys.exit("voice-server: no whisper-cli: run voice/build-whisper.sh (or install whisper.cpp)")
-        ws = a.whisper_server or os.path.join(os.path.dirname(a.whisper), "whisper-server")
-        a.whisper_server = None if a.no_server or not os.access(ws, os.X_OK) else ws
-        if not os.path.exists(a.model):
-            a.model = os.path.join(HERE, "work/models", f"ggml-{a.model}.bin")
-        if not os.path.exists(a.model):
-            sys.exit(f"voice-server: no model {a.model}: run voice/build-whisper.sh")
+    find_whisper(a, "voice-server")
     Handler.recognize = Recognizer(a)
     srv = http.server.ThreadingHTTPServer(("127.0.0.1", a.port), Handler)
     srv.daemon_threads = True

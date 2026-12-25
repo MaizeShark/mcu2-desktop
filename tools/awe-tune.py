@@ -52,6 +52,69 @@ TUNINGS = {
 }
 
 
+# Lite mode: AudioWeaver's layout is the car's whole DSP, about 1.5-1.9 billion CPU cycles a second
+# (two threads at 60 % each on a 1.6 GHz laptop; the car has cores to itself). Where the PC's clock
+# is low (a laptop at its power limit, a NUC) it misses its 4 ms deadline and audiod fills the gaps
+# with silence: 25-90 % holes, "crunchy" sound. Parts of the layout can be switched off over the same
+# port (set_module_state,NAME,N: 0 active, 1 bypass, 2 mute, 3 inactive):
+#   on    the limiters' filters bypassed (state 1; 16 modules, ~13 % of the CPU) and, with the flat
+#         tuning (which turns the speaker EQ and compressors off anyway), their filters too (35
+#         modules, ~15 %); the cabin and car tunings get them active again
+#   full  also muted (state 2, outputs zeroed): telephone/eCall processing, the pedestrian-warning
+#         speaker, test signals, pink noise (~25 % more). Not state 3 (inactive): it leaves
+#         the output buffers as they were, and on a real run that turned the music into a low
+#         thump train that only an AudioWeaver restart cured (notes/session21-2026-12-11.md).
+# Sandbox, AudioWeaver's two busy threads: 339 ms/s -> 292 (on, cabin/car) -> 165 (full + flat).
+LITE_MUTE = ('telephoneProcess', 'telephoneSource', 'eCallProcess', 'PWS', 'TestSignal', 'PinkProcess',
+             'PinkNoise1', 'PinkNoise2')
+LITE_VOICE_KEEPS = ('telephoneProcess', 'telephoneSource', 'eCallProcess')   # the microphone path
+LITE_BYPASS_GROUPS = ('Limiter',)
+LITE_FLAT_GROUPS = ('SpeakerEQPremium', 'SpeakerEQBase', 'Compressor')   # off under the flat tuning
+LITE_BYPASS_TYPES = ('ModuleBiquadCascade', 'ModuleButterworthFilter', 'ModuleSecondOrderFilter',
+                     'ModuleGraphicEQBand', 'ModuleAGCLimiterCore')
+
+
+def lite_plan(layout, level, voice, flat):
+    """[(module, state)] from the layout script (create_module,NAME,TYPE lines)."""
+    plan = []
+    with open(layout, errors='replace') as f:
+        for line in f:
+            p = line.split(',')
+            if len(p) < 4 or p[1] != 'create_module':
+                continue
+            name, kind = p[2], p[3]
+            group = name.split('____')[0] if '____' in name else None
+            if group in LITE_BYPASS_GROUPS and kind.startswith(LITE_BYPASS_TYPES):
+                plan.append((name, 1))
+            elif group in LITE_FLAT_GROUPS and kind.startswith(LITE_BYPASS_TYPES):
+                plan.append((name, 1 if flat else 0))
+            elif level == 'full' and group in LITE_MUTE and not (voice and group in LITE_VOICE_KEEPS):
+                plan.append((name, 2))
+    return plan
+
+
+def module_state(awe, name):
+    r = awe.cmd(f'get_module_state,{name}')
+    return r[-1] if r[0] == 'success' else None
+
+
+def apply_lite(awe, plan):
+    """Set the module states, if a module of each state differs (one check per second, not 300).
+    Returns how many were set."""
+    seen = {}
+    for name, state in plan:
+        seen.setdefault(state, name)
+    if all(module_state(awe, name) == str(state) for state, name in seen.items()):
+        return 0
+    changed = 0
+    for name, state in plan:
+        if module_state(awe, name) == str(state):
+            continue
+        if awe.cmd(f'set_module_state,{name},{state}')[0] == 'success':
+            changed += 1
+    return changed
+
+
 def log(msg):
     print(time.strftime('%H:%M:%S'), msg, flush=True)
 
@@ -115,12 +178,18 @@ def main():
     p.add_argument('--port', type=int, default=15001)
     p.add_argument('--watch', type=float, metavar='SECONDS', help='keep it applied, check every SECONDS')
     p.add_argument('--state', metavar='FILE', help='a file with the tuning name (overrides the argument)')
+    p.add_argument('--lite', metavar='LAYOUT', help='also lighten the DSP to save CPU on a slow PC (LAYOUT: its .aws script)')
+    p.add_argument('--lite-level', choices=('on', 'full'), default='on', help='on: limiter filters bypassed; full: + telephone etc. muted')
+    p.add_argument('--voice', action='store_true', help='with --lite: keep the microphone/telephone path')
     args = p.parse_args()
 
+    plans = {f: lite_plan(args.lite, args.lite_level, args.voice, f) for f in (True, False)} if args.lite else None
     if not args.watch:
         try:
             with AWE(args.host, args.port) as awe:
                 n = apply(awe, wanted(args))
+                if plans:
+                    n += apply_lite(awe, plans[wanted(args) == 'flat'])
         except OSError as e:
             sys.exit(f'awe-tune: no AudioWeaver on {args.host}:{args.port} ({e})')
         except KeyError as e:
@@ -134,6 +203,11 @@ def main():
         try:
             with AWE(args.host, args.port) as awe:
                 n = apply(awe, tuning)
+                if plans:
+                    plan = plans[tuning == 'flat']
+                    k = apply_lite(awe, plan)
+                    if k:
+                        log(f'lite {args.lite_level}: {k} of {len(plan)} modules set')
             if not reachable:
                 log(f'AudioWeaver on {args.host}:{args.port}')
             reachable = True

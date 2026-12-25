@@ -39,10 +39,21 @@ detection), the PC's mic into AudioWeaver's A2B mic inputs. Calls (HFP audio) su
 Session 19 (2026-11-06): BeamNG.drive drives the UI (`--beamng`, `BEAMNG_BIND`, `./tesla beamng-mod`), also
 with the game on another PC: `beamng/` (a protocol mod, the bridge to tesla-can.py's control port). Tested with
 `beamng/fake-game.py` in the sandbox, on the Model 3 in the user's game, and over Wi-Fi with fake-game.py on a phone (S/X and the game itself on a second PC not yet); never start the game yourself, only the user does.
+Session 20 (2026-11-06): the older S/X firmware 2025.20.6 (`profiles/2025.20.6-models/`, on top of the 2026 tables; `tesla-s2025.conf`, `mcu2s-2025-original/`, `sandbox/rootfs-s2025/`): runs in the real chroot; navigation's position (all firmwares), TuneIn and Browser touch fixed after the first run (`notes/session20-*.md`).
 Session 20 (2026-11-30): the Model 3's sound on PC speakers: AudioWeaver's speaker delays and EQ, added up to
 stereo, caused comb filtering; `AUDIO_TUNING=flat|cabin|car` (`tools/awe-tune.py` over AudioWeaver's text command
 port 15001, `./tesla audio-tuning`), measured in the sandbox (ALSA file sink on a FIFO). The kit's `bind_loopback.so`
 keeps AudioWeaver's ports (were 0.0.0.0) on loopback. Tested in the real chroot (`notes/session20-*.md`).
+Session 21 (2026-12-11; branch `firmware-2023.12.1.1-model3`): the Model 3 firmware 2023.12.1.1
+(`profiles/2023.12.1.1-model3/`; `tesla-m3-2023.conf`, `mcu2-m3-2023-original/`, `sandbox/rootfs-m3-2023/`):
+UI, touch, vehicle data and the 3D car (apviz) in the real chroot; maps, sound, the Browser and
+Theater so far only in the sandbox (`notes/session21-*.md`, `notes/model3-2023-parity.md`). Never commit or share any of it (its
+firmware contains key files).
+
+Session 23 (2026-12-21; branch `media-server-m3-2023`): TuneIn in the 2023 Model 3's media app (`--media-server`,
+`MEDIA_SERVER`, `mediaserver/`): a stand-in for Tesla's media server (protobuf over HTTP on 127.0.0.1:4567, schemas carved
+from the image's own library at run time into untracked `mediaserver/work/`), sandbox-tested: source menu, browse, search,
+playback; real chroot untested (`notes/session23-*.md`, `docs/media-server.md`).
 
 Naming: the unit is the Model 3's **MCU2** (Intel Atom, Tesla's "ICE"), not the MCU3 (AMD).
 Until 2026-09-25 the project called it MCU3 (repo mcu3-desktop, `mcu3-*` folders); the session
@@ -65,6 +76,7 @@ kit stamp `/etc/mcu3-patchkit`, the kit's old asound.conf marker.
   partition as delivered), `mcu2s-original/` (pristine, root-owned), `sandbox/rootfs-s/` (user
   copy), `tesla-s.conf` (`IMAGE=./mcu2s.ext4`, `DUMP=`, `SANDBOX_ROOT=`): `./tesla --config
   tesla-s.conf ...`. Never commit or share any of it.
+- The older S/X firmware 2025.20.6: `firmware/2025.20.6-models/`, `mcu2s-2025-original/`, `sandbox/rootfs-s2025/`, `tesla-s2025.conf`, `mcu2s2025.ext4`. The other files in that firmware folder are BIOS images and MCU1 (Tegra) dumps: unused and private. Never commit or share any of it. S/X checks in `tools/` use `is_sx`, not a profile name.
 - `tesla-touch/`: Rust mouse→multitouch bridge (`cargo build --release`).
 - `navigation/`: Valhalla 2.4.3 podman image, `build-tiles.sh`, `install-maps.sh`.
 - `vehicle/`: fake GPS (`tesla-gps.py`) and vehicle data (`tesla-can.py`, CAN signal DB from the
@@ -82,7 +94,8 @@ kit stamp `/etc/mcu3-patchkit`, the kit's old asound.conf marker.
   Also `syslog-sink.py` (the chroot's syslog),
   `cow-apply.py` (`IMAGE_RAM`'s write-back).
 - `voice/`: `build-whisper.sh` (whisper.cpp + model into `voice/work/`, untracked), `voice-server.py`
-  (the stand-in for Google's speech API on :8097, whisper-server on :8098).
+  (the stand-in for Google's speech API on :8097, whisper-server on :8098), `speech-grpc.py` (the 2023 Model 3's:
+  gRPC Media/Speech on :8096, needs `setup-speech-grpc.sh`).
 - `beamng/`: `mod/` (the game's part, a Lua protocol module), `beamng-bridge.py` (packets -> signals through
   tesla-can.py's control port, position -> NMEA), `install-mod.py`, `fake-game.py`, `test_bridge.py`.
 - `bluetooth/hci-bridge.py`: the PC's adapter (HCI user channel) as the firmware's Broadcom UART
@@ -182,6 +195,7 @@ podman run --rm --timeout 20 --network host -e QCSVC_NOUSER=1 --rootfs $PWD/sand
   `./tesla start` (it refuses to start while the ports are taken). A chroot service that ignores
   SIGTERM (a GpsManager did) keeps its ports; `./tesla start`/`stop` SIGKILL leftovers.
   "Failed to listen on port ..." in a service log = check this.
+- Three positions: the arrow is raw GPS `LOC_geoLocation`, GpsManager's `LOC_estimatedLocation` only follows GPS with speed, routes start at TMServer's `NAV_vehicleLocation` (stored as `INAV_vehicleLocation`, moves after 30 m). A parked car needs `RawGpsKeeper` and the seed in `start.sh`.
 - Shell: zsh with aliases (`rm -i`, `cp -i`, `t`). Use `command rm/cp`, and don't use `pkill -f`
   with patterns that match your own command line (same for `grep` over `/proc/*/cmdline`: use
   `'na[m]e'`). `grep` is ugrep.
