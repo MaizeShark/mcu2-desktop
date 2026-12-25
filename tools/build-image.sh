@@ -12,7 +12,8 @@ only what's missing) and installs the offline maps built by navigation/build-til
   --fresh          build a new image from the firmware dump in $DUMP (copy, kit,
                    maps). The old image is kept as $(basename "$IMAGE").old. Settings QtCar
                    stored in the old image (car config, favorites, ...) start over.
-  --size SIZE      size of a --fresh image (default 6G)
+  --size SIZE      size of a --fresh image (default: the dump + 2.5 GB, at least 6G); without
+                   --fresh it grows the image to SIZE first (e.g. 10G; keeps everything in it)
   --maps REGION    install these maps (navigation/work/tiles-REGION), e.g. US or EU
   --no-maps        leave the maps alone
   --voices FILE    install the navigation voices from this Tesla map package (NAV_VOICES in
@@ -150,6 +151,30 @@ with_image() {
     return $rc
 }
 
+# grow_image SIZE: make the (unmounted) image file bigger and its ext4 with it; never smaller
+grow_image() {
+    local want have resize e2fsck
+    [ -f "$IMAGE" ] || die "no image at $IMAGE; build one: ./tesla build-image --fresh"
+    image_mounted >/dev/null && die "the image is mounted at $CHROOT; unmount it first: ./tesla stop (or sudo umount $CHROOT)"
+    [ -z "$(image_mounted_elsewhere)" ] || die "$IMAGE is mounted at $(image_mounted_elsewhere | head -1); unmount it first"
+    want=$(numfmt --from=iec "${1%B}" 2>/dev/null) || die "--size: not a size: $1 (e.g. 10G)"
+    have=$(stat -c %s "$IMAGE")
+    if [ "$want" -le "$have" ]; then
+        info "the image is $(numfmt --to=iec "$have") already (--size $1 doesn't shrink it)"
+        return 0
+    fi
+    resize=$(PATH=$PATH:/usr/sbin:/sbin command -v resize2fs) && e2fsck=$(PATH=$PATH:/usr/sbin:/sbin command -v e2fsck) ||
+        die "resize2fs/e2fsck not found: install e2fsprogs"
+    step "Growing the image to $1"
+    if [ -w "$IMAGE" ]; then truncate -s "$want" "$IMAGE"; else sudo truncate -s "$want" "$IMAGE"; fi || die "couldn't grow $IMAGE"
+    # resize2fs wants a freshly checked filesystem; -p fixes only what is safe to fix
+    sudo "$e2fsck" -f -p "$IMAGE" >/dev/null
+    [ $? -le 1 ] || die "e2fsck found errors in $IMAGE: run sudo e2fsck -f $IMAGE, then again"
+    local out
+    out=$(sudo "$resize" "$IMAGE" 2>&1) || { printf '%s\n' "$out" | sed 's/^/    /'; die "resize2fs failed"; }
+    info "$(image_free_mb) MB free now"
+}
+
 build_fresh() {
     local orig=$DUMP new=$IMAGE.new mnt
     [ -f "$orig/usr/tesla/UI/bin/QtCar" ] || die "no firmware dump in $orig (usr/tesla/UI/bin/QtCar missing)"
@@ -163,6 +188,13 @@ build_fresh() {
         say "(replacing an older .old). QtCar's stored settings start over."
         read -r -p "Continue? [y/N] " a
         case "$a" in y|Y|yes) ;; *) exit 1 ;; esac
+    fi
+    if [ -z "$SIZE_NEW" ]; then
+        # room for the dump, the kit's payload (~1 GB), maps and what QtCar stores (6G: a 3.5 GB dump
+        # leaves ~650 MB free); a bigger dump got a full image, and QtCar restarted itself in a loop
+        local dump_gb
+        dump_gb=$(sudo du -s --block-size=1M "$orig" 2>/dev/null | awk '{print int(($1 + 2560 + 1023) / 1024)}')
+        SIZE_NEW=$(( ${dump_gb:-0} > 6 ? dump_gb : 6 ))G
     fi
     step "New image ($SIZE_NEW)"
     command rm -f "$new"
@@ -187,7 +219,7 @@ build_fresh() {
 
 cmd_build_image() {
     local mode=update
-    MAPS="" SIZE_NEW=6G KIT_ARGS=()
+    MAPS="" SIZE_NEW="" KIT_ARGS=()
     while [ $# -gt 0 ]; do
         case "$1" in
             --check) mode=check ;;
@@ -222,6 +254,7 @@ cmd_build_image() {
         update)
             sudo_auth || exit 1
             [ -z "$(mounts_below)" ] || die "things are mounted inside $CHROOT (an earlier run?): ./tesla stop"
+            [ -z "$SIZE_NEW" ] || grow_image "$SIZE_NEW" || exit 1
             with_image update_root || exit 1
             echo
             say "Image up to date. ./tesla check shows the version." ;;

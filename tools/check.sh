@@ -123,6 +123,20 @@ check_image() {
         chk fail "no image at $IMAGE" "build one: ./tesla build-image --fresh (needs the firmware dump in $DUMP)"
         return
     fi
+    # a full image: QtCar can't keep its settings (QtCarSettings.db "database or disk is full"), sees the
+    # same changed car configuration on every start and restarts itself every few seconds; the car type is
+    # lost too (apviz then shows a Model S)
+    local free
+    if free=$(image_free_mb); then
+        if [ "$free" -lt 64 ]; then
+            chk fail "the image is full (${free} MB free): QtCar can't save its settings and restarts itself" \
+                "make it bigger: ./tesla build-image --size $(image_grow_to)  (keeps everything in it)"
+        elif [ "$free" -lt 300 ]; then
+            chk warn "the image is almost full (${free} MB free)" "make it bigger: ./tesla build-image --size $(image_grow_to)"
+        else
+            chk ok "image: $free MB free"
+        fi
+    fi
     stamp=$(kit_stamp)
     kit=$(kit_version_for "$stamp")
     have=$(sed -n 's/^kit=//p' <<<"$stamp")

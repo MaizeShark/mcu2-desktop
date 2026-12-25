@@ -27,6 +27,8 @@ busiest programs; `./tesla logs` sums it up (averages, peaks, the worst moments)
 | `port 4160 is in use` (or 4220, 4030, ...) | a leftover of an earlier run (`./tesla stop`), or the sandbox (`podman ps`, `podman kill <id>`) |
 | `the image is mounted at X, not at chroot/` | it's mounted elsewhere (by hand, or an old mount point); mounting it twice would corrupt it. `sudo umount X` |
 | `couldn't unmount chroot/, it's busy` | the list below it shows who holds it (a shell inside it, a file indexer, ...); stop that, then `sudo umount chroot` |
+| QtCar restarts every ~15 s ("Restarting QtCar because of changed DVs: FEATURE_..." in `events.log`), `database or disk is full` / `No space left on device` in `qtcar.log` | the image is full: QtCar can't keep its settings, so the same car configuration counts as changed on every start. `./tesla check` shows the free space; grow it: `./tesla build-image --size 10G` (keeps everything in it) |
+| Model 3 2023: the 3D car is a Model S | the car type is unknown (0): without `--vehicle` nothing sends it, and QtCar only remembers it from an earlier `--vehicle` run (not when the image is full, see above). Start with `--vehicle` |
 | `the image was patched by another kit version` | `./tesla build-image` (after a `git pull`) |
 | Browser or Theater ignores touches | `xwininfo` is missing on the PC (`logs/latest/browser-touch.log`; `./tesla check` warns) |
 | Routes start somewhere other than the car's arrow | the arrow is `--gps`; a route's start is only set from `--gps` with a fixed start (`LAT,LON`, `--pos`, `--path`) at `./tesla start`, otherwise after the car has moved 30 m |

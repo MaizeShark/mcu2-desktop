@@ -57,8 +57,8 @@ music stick, a backup camera from any V4L2 source, and offline navigation.
 
 ```sh
 # once (details and Fedora: docs/setup.md)
-sudo apt install xvfb x11vnc x11-utils curl python3 e2fsprogs cargo krdc
-#   Fedora: sudo dnf install xorg-x11-server-Xvfb x11vnc xdpyinfo xwininfo curl python3 e2fsprogs cargo krdc
+sudo apt install xvfb x11vnc x11-utils libX11-dev curl python3 e2fsprogs cargo krdc
+#   Fedora: sudo dnf install xorg-x11-server-Xvfb libX11-devel x11vnc xdpyinfo xwininfo curl python3 e2fsprogs cargo krdc
 (cd tesla-touch && cargo build --release)
 sudo cp tesla-touch/99-tesla-touch.rules /etc/udev/rules.d/ && sudo udevadm control --reload
 ./tesla build-image --fresh           # your firmware dump in mcu2-original/ -> mcu2.ext4

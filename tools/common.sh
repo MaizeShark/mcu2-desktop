@@ -225,6 +225,27 @@ mounts_below() {
     awk -v r="$CHROOT/" 'index($2, r) == 1 {print $2}' /proc/mounts | sed 's/\\040/ /g' | sort -r
 }
 
+# image_free_mb: free space in the image in MB (mounted: its filesystem; else from the ext4 superblock)
+image_free_mb() {
+    local blocks size
+    if image_mounted >/dev/null; then
+        df -Pm "$CHROOT" 2>/dev/null | awk 'NR == 2 && $4 ~ /^[0-9]+$/ {print $4; f=1} END {exit !f}'
+        return
+    fi
+    [ -r "$IMAGE" ] || return 1
+    read -r blocks size < <(PATH=$PATH:/usr/sbin:/sbin dumpe2fs -h "$IMAGE" 2>/dev/null |
+        awk -F: '/^Free blocks/ {f=$2+0} /^Block size/ {b=$2+0} END {if (f && b) print f, b}')
+    [ -n "$size" ] || return 1
+    echo $((blocks * size / 1024 / 1024))
+}
+
+# image_grow_to: a size for ./tesla build-image --size, 4 GB more than the image now
+image_grow_to() {
+    local gb=6
+    [ -f "$IMAGE" ] && gb=$(( $(stat -c %s "$IMAGE") / 1024 / 1024 / 1024 + 4 ))
+    echo "${gb}G"
+}
+
 # image_mounted: is something mounted at $CHROOT (and prints the source)
 image_mounted() {
     awk -v r="$CHROOT" '$2 == r {print $1; f=1} END {exit !f}' /proc/mounts

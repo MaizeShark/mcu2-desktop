@@ -74,7 +74,7 @@ both are still found. To switch to the new names: `./tesla stop`, then
 ./tesla build-image --fresh
 ```
 
-This creates `mcu2.ext4` (6 GB, `--size`): it copies the dump, applies the patch kit
+This creates `mcu2.ext4` (the dump + 2.5 GB, at least 6 GB; `--size`): it copies the dump, applies the patch kit
 ([`mcu2-patchkit/`](../mcu2-patchkit/README.md): binary patches, a software OpenGL renderer,
 config, service scripts) and installs maps if some are built. The kit downloads nothing from Tesla.
 The open-source libraries it adds (Mesa, LLVM, ...) are downloaded once (for the Model 3 firmware
