@@ -5,7 +5,7 @@
     <img src="https://dcbadge.limes.pink/api/server/RDzAbP6rRr" alt="Discord Server">
   </a>
   <a href="https://t.me/+HiheMh96xCoxYWJi">
-    <img src="https://img.shields.io/badge/Telegram-Group-A19679?style=for-the-badge&logo=telegram&logoColor=FFFFFF&labelColor=0088CC" alt="Telegram Group">
+    <img src="https://telegram-badge-gamma.vercel.app/api/telegram-badge?channelId=-1006072635773&style=for-the-badge" alt="Telegram Group">
   </a>
 </div>
 
